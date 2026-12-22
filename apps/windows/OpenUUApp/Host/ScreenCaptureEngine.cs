@@ -2,11 +2,13 @@ using System.Diagnostics;
 
 namespace OpenUU.Host;
 
+using OpenUU.Service;
 using OpenUU.Shared;
 
 /// <summary>
 /// Captures a single Windows <c>HWND</c> (via DWM composition surface <c>PrintWindow(PW_RENDERFULLCONTENT)</c>)
-/// or the primary monitor (via DXGI <c>IDXGIOutputDuplication</c> with GDI fallback), skips unchanged idle frames,
+/// or the primary monitor (via Windows.Graphics.Capture <c>CreateForMonitor</c>, plus SYSTEM lock-screen
+/// pure GDI <c>BitBlt</c> dual-state relay under <c>OpenUUService</c>), skips unchanged idle frames,
 /// and encodes into low-latency Annex-B H.264 / HEVC via <c>openuu_win_media.dll</c>.
 /// </summary>
 public sealed record ClientStreamQualityConfig(
@@ -439,7 +441,9 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         OpenUUNativeMethods.openuu_media_startup();
 
         IntPtr encoder = IntPtr.Zero;
-        IntPtr dxgiCap = IntPtr.Zero;
+        IntPtr desktopCap = IntPtr.Zero;
+        WgcUserHelperBridge? wgcHelperBridge = null;
+        long lastHelperMaintainMs = 0;
         byte actualCodec = 1;
         int activeEncW = 0;
         int activeEncH = 0;
@@ -472,7 +476,18 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         {
             if (_isFullDesktop)
             {
-                dxgiCap = OpenUUNativeMethods.openuu_dxgi_capturer_create(out int scrW, out int scrH);
+                bool runningAsSystem = Win32Interop.IsCurrentProcessSystem();
+                desktopCap = OpenUUNativeMethods.openuu_desktop_capturer_create(
+                    runningAsSystem ? 1 : 0,
+                    out int scrW,
+                    out int scrH
+                );
+                if (runningAsSystem && desktopCap != IntPtr.Zero)
+                {
+                    wgcHelperBridge = new WgcUserHelperBridge(desktopCap);
+                    wgcHelperBridge.Maintain();
+                    lastHelperMaintainMs = sw.ElapsedMilliseconds;
+                }
                 if (scrW > 0 && scrH > 0)
                 {
                     double dpi = Win32Interop.GetDpiScale(IntPtr.Zero);
@@ -679,8 +694,13 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                 {
                     if (_isFullDesktop)
                     {
-                        capRc = OpenUUNativeMethods.openuu_dxgi_capturer_grab_bgra(
-                            dxgiCap,
+                        if (wgcHelperBridge != null && frameStartMs - lastHelperMaintainMs >= 1000)
+                        {
+                            lastHelperMaintainMs = frameStartMs;
+                            wgcHelperBridge.Maintain();
+                        }
+                        capRc = OpenUUNativeMethods.openuu_desktop_capturer_grab_bgra(
+                            desktopCap,
                             activeEncW,
                             activeEncH,
                             pBgra,
@@ -745,7 +765,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                                    (frameStartMs - lastSentTickMs >= Math.Max(40, intervalMs));
                 bool shouldEncode = wantForceIdr || isInitialWarmup || !isSameContent || refineReady;
 
-                // Note: If DXGI AcquireNextFrame returned 0 (desktop unchanged) during initial warmup, keyframe request,
+                // Note: If desktop capture returned 0 (desktop unchanged) during initial warmup, keyframe request,
                 // or residual refinement, bgraBuf already holds the latest valid desktop frame at activeEncW x activeEncH.
                 bool hasValidPixels = capRc == 1 || (capRc == 0 && hasValidBgraForActiveSize);
                 if (hasValidPixels && shouldEncode)
@@ -825,10 +845,11 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         }
         finally
         {
+            wgcHelperBridge?.Dispose();
             if (encoder != IntPtr.Zero)
                 OpenUUNativeMethods.openuu_encoder_destroy(encoder);
-            if (dxgiCap != IntPtr.Zero)
-                OpenUUNativeMethods.openuu_dxgi_capturer_destroy(dxgiCap);
+            if (desktopCap != IntPtr.Zero)
+                OpenUUNativeMethods.openuu_desktop_capturer_destroy(desktopCap);
         }
     }
 }

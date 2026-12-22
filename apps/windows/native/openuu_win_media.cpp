@@ -13,16 +13,7 @@
 #include <endpointvolume.h>
 #include <dwmapi.h>
 #include <d3d11_4.h>
-#include <dxgi1_2.h>
-#if defined(__has_include)
-#if __has_include(<dxgi1_6.h>)
-#include <dxgi1_6.h>
-#define OPENUU_HAS_DXGI1_6 1
-#endif
-#elif defined(_MSC_VER)
-#include <dxgi1_6.h>
-#define OPENUU_HAS_DXGI1_6 1
-#endif
+#include <dxgi.h>
 #include <objbase.h>
 #include <wrl/client.h>
 
@@ -35,6 +26,7 @@
 #include <wmcodecdsp.h>
 
 #include "openuu_win_media.h"
+#include "openuu_win_media_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -104,6 +96,10 @@ void ensure_mf_started() {
 inline uint8_t clamp_u8(int v) {
     return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
 }
+
+} // namespace
+
+namespace openuu_media_internal {
 
 uint64_t compute_bgra_fast_hash(const uint8_t *bgra, int width, int height, int stride) {
     if (!bgra || width <= 0 || height <= 0) return 0;
@@ -298,6 +294,14 @@ void resample_bgra_area_bilinear(
         }
     }
 }
+
+} // namespace openuu_media_internal
+
+namespace {
+
+using openuu_media_internal::compute_bgra_fast_hash;
+using openuu_media_internal::query_physical_screen_size;
+using openuu_media_internal::resample_bgra_area_bilinear;
 
 void convert_bgra_to_nv12_bt709(
     const uint8_t *bgra,
@@ -714,24 +718,6 @@ struct OpenUUWinDecoder {
     char lastFallbackReason[96] = {};
 };
 
-struct OpenUUDxgiCapturer {
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> context;
-    ComPtr<IDXGIOutputDuplication> duplication;
-    ComPtr<ID3D11Texture2D> stagingTex;
-    int32_t screenW = 0;
-    int32_t screenH = 0;
-    int32_t lastDstW = 0;
-    int32_t lastDstH = 0;
-    bool dxgiValid = false;
-    bool stagingValid = false;
-    bool formatMismatchPermanent = false;
-    bool forceInitialFrame = true;
-    ULONGLONG reinitCooldownMs = 500;
-    ULONGLONG lastReinitAttemptTick = 0;
-    ULONGLONG lastDesktopCheckTick = 0;
-};
-
 namespace {
 
 class ScopedDesktop {
@@ -790,6 +776,10 @@ HDESK open_input_desktop_best_access(DWORD *out_err) {
     return nullptr;
 }
 
+} // namespace
+
+namespace openuu_media_internal {
+
 int32_t sync_current_thread_to_input_desktop_impl(std::wstring *out_name) {
     DWORD openErr = ERROR_SUCCESS;
     HDESK hInputRaw = open_input_desktop_best_access(&openErr);
@@ -818,174 +808,11 @@ int32_t sync_current_thread_to_input_desktop_impl(std::wstring *out_name) {
     return 2; // Switched thread desktop
 }
 
-void reset_dxgi_state(OpenUUDxgiCapturer *cap) {
-    if (!cap) return;
-    cap->dxgiValid = false;
-    cap->stagingValid = false;
-    cap->duplication.Reset();
-    cap->stagingTex.Reset();
-    cap->context.Reset();
-    cap->device.Reset();
-}
-
-bool is_output_hdr_or_wcg(IDXGIOutput *output) {
-#if defined(OPENUU_HAS_DXGI1_6)
-    if (!output) return false;
-    ComPtr<IDXGIOutput6> output6;
-    if (SUCCEEDED(output->QueryInterface(__uuidof(IDXGIOutput6), reinterpret_cast<void **>(output6.GetAddressOf()))) && output6) {
-        DXGI_OUTPUT_DESC1 desc1 = {};
-        if (SUCCEEDED(output6->GetDesc1(&desc1))) {
-            // Standard SDR sRGB desktop reports DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 (0).
-            // When Windows HDR (G2084_NONE_P2020) or Win11 Auto Color Management / WCG (G10_NONE_P709,
-            // G22_NONE_P2020, etc.) is active, legacy IDXGIOutput1::DuplicateOutput() still returns an
-            // 8-bit DXGI_FORMAT_B8G8R8A8_UNORM surface with darkened/clipped luminance instead of
-            // failing the format check.
-            return desc1.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        }
-    }
-#else
-    (void)output;
-#endif
-    return false;
-}
-
-bool init_dxgi_duplication(OpenUUDxgiCapturer *cap) {
-    if (!cap) return false;
-    reset_dxgi_state(cap);
-    cap->lastReinitAttemptTick = GetTickCount64();
-    query_physical_screen_size(&cap->screenW, &cap->screenH);
-
-    // On Optimus / hybrid-GPU laptops (e.g. Intel iGPU + NVIDIA dGPU), D3D11CreateDevice(nullptr, ...)
-    // may pick the discrete GPU which has zero display outputs attached or returns DXGI_ERROR_UNSUPPORTED
-    // on DuplicateOutput. Enumerate adapters via IDXGIFactory1 to find the adapter that actually drives the
-    // primary desktop monitor (0, 0) and create the D3D11 device directly on that adapter!
-    ComPtr<IDXGIAdapter1> chosenAdapter;
-    ComPtr<IDXGIOutput> chosenOutput;
-    ComPtr<IDXGIFactory1> factory;
-    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.GetAddressOf()))) && factory) {
-        ComPtr<IDXGIAdapter1> fallbackAdapter;
-        ComPtr<IDXGIOutput> fallbackOutput;
-        for (UINT aIdx = 0; ; ++aIdx) {
-            ComPtr<IDXGIAdapter1> candAdapter;
-            if (factory->EnumAdapters1(aIdx, &candAdapter) == DXGI_ERROR_NOT_FOUND || !candAdapter) {
-                break;
-            }
-            for (UINT oIdx = 0; ; ++oIdx) {
-                ComPtr<IDXGIOutput> candOutput;
-                if (candAdapter->EnumOutputs(oIdx, &candOutput) == DXGI_ERROR_NOT_FOUND || !candOutput) {
-                    break;
-                }
-                DXGI_OUTPUT_DESC oDesc = {};
-                if (SUCCEEDED(candOutput->GetDesc(&oDesc)) && oDesc.AttachedToDesktop) {
-                    if (oDesc.DesktopCoordinates.left == 0 && oDesc.DesktopCoordinates.top == 0) {
-                        chosenAdapter = candAdapter;
-                        chosenOutput = candOutput;
-                        break;
-                    }
-                    if (!fallbackOutput) {
-                        fallbackAdapter = candAdapter;
-                        fallbackOutput = candOutput;
-                    }
-                }
-            }
-            if (chosenOutput) break;
-        }
-        if (!chosenOutput && fallbackOutput) {
-            chosenAdapter = fallbackAdapter;
-            chosenOutput = fallbackOutput;
-        }
-    }
-
-    if (chosenOutput && is_output_hdr_or_wcg(chosenOutput.Get())) {
-        // Avoid creating a D3D11 device on HDR/WCG displays; use consistent SDR tone-mapped GDI capture
-        // and re-check periodically in case the user disables HDR/ACM later.
-        cap->reinitCooldownMs = 5000;
-        reset_dxgi_state(cap);
-        return false;
-    }
-
-    D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    D3D_FEATURE_LEVEL actualLevel = D3D_FEATURE_LEVEL_11_0;
-    HRESULT devHr = D3D11CreateDevice(
-        chosenAdapter.Get(),
-        chosenAdapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
-        nullptr,
-        D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        featureLevels,
-        2,
-        D3D11_SDK_VERSION,
-        &cap->device,
-        &actualLevel,
-        &cap->context
-    );
-    if (FAILED(devHr)) {
-        reset_dxgi_state(cap);
-        return false;
-    }
-
-    ComPtr<IDXGIOutput> output = chosenOutput;
-    if (!output) {
-        ComPtr<IDXGIDevice> dxgiDevice;
-        ComPtr<IDXGIAdapter> adapter;
-        if (FAILED(cap->device.As(&dxgiDevice)) ||
-            FAILED(dxgiDevice->GetAdapter(&adapter)) ||
-            FAILED(adapter->EnumOutputs(0, &output))) {
-            reset_dxgi_state(cap);
-            return false;
-        }
-        if (is_output_hdr_or_wcg(output.Get())) {
-            cap->reinitCooldownMs = 5000;
-            reset_dxgi_state(cap);
-            return false;
-        }
-    }
-
-    ComPtr<IDXGIOutput1> output1;
-    if (FAILED(output.As(&output1)) || !output1) {
-        reset_dxgi_state(cap);
-        return false;
-    }
-
-    DXGI_OUTPUT_DESC desc = {};
-    if (SUCCEEDED(output->GetDesc(&desc))) {
-        int w = desc.DesktopCoordinates.right - desc.DesktopCoordinates.left;
-        int h = desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top;
-        if (w > 0 && h > 0) {
-            cap->screenW = w;
-            cap->screenH = h;
-        }
-    }
-
-    HRESULT dupHr = output1->DuplicateOutput(cap->device.Get(), &cap->duplication);
-    if (FAILED(dupHr) || !cap->duplication) {
-        cap->reinitCooldownMs = (dupHr == DXGI_ERROR_UNSUPPORTED || dupHr == E_ACCESSDENIED) ? 3000 : 800;
-        reset_dxgi_state(cap);
-        return false;
-    }
-    cap->reinitCooldownMs = 500;
-
-    D3D11_TEXTURE2D_DESC texDesc = {};
-    texDesc.Width = static_cast<UINT>(cap->screenW);
-    texDesc.Height = static_cast<UINT>(cap->screenH);
-    texDesc.MipLevels = 1;
-    texDesc.ArraySize = 1;
-    texDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    texDesc.SampleDesc.Count = 1;
-    texDesc.Usage = D3D11_USAGE_STAGING;
-    texDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(cap->device->CreateTexture2D(&texDesc, nullptr, &cap->stagingTex)) || !cap->stagingTex) {
-        reset_dxgi_state(cap);
-        return false;
-    }
-
-    cap->dxgiValid = true;
-    cap->forceInitialFrame = true;
-    return true;
-}
-
-} // namespace
+} // namespace openuu_media_internal
 
 namespace {
+
+using openuu_media_internal::sync_current_thread_to_input_desktop_impl;
 
 void extract_encoder_sequence_header(OpenUUWinEncoder *enc, uint8_t targetCodec, IMFMediaType *mt) {
     if (!enc || !mt) return;
@@ -2686,238 +2513,6 @@ OPENUU_MEDIA_API int32_t openuu_get_input_desktop_state(
         return 0;
     }
     return 1;
-}
-
-OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t *out_screen_w, int32_t *out_screen_h) {
-    auto *cap = new OpenUUDxgiCapturer();
-    sync_current_thread_to_input_desktop_impl(nullptr);
-    cap->lastDesktopCheckTick = GetTickCount64();
-    if (!init_dxgi_duplication(cap)) {
-        query_physical_screen_size(&cap->screenW, &cap->screenH);
-    }
-
-    if (out_screen_w) *out_screen_w = cap->screenW;
-    if (out_screen_h) *out_screen_h = cap->screenH;
-    return cap;
-}
-
-OPENUU_MEDIA_API void openuu_dxgi_capturer_destroy(OpenUUDxgiCapturer *cap) {
-    delete cap;
-}
-
-OPENUU_MEDIA_API int32_t openuu_dxgi_capturer_grab_bgra(
-    OpenUUDxgiCapturer *cap,
-    int32_t dst_width,
-    int32_t dst_height,
-    uint8_t *out_bgra,
-    int32_t out_stride,
-    uint64_t *out_frame_hash
-) {
-    if (!cap || !out_bgra || dst_width < 2 || dst_height < 2) return -1;
-    const int targetStride = out_stride >= dst_width * 4 ? out_stride : (dst_width * 4);
-    const ULONGLONG nowTick = GetTickCount64();
-
-    // Periodically (or whenever DXGI is unavailable) verify that this capture thread is attached to the
-    // currently active input desktop (WinSta0\Default <-> WinSta0\Winlogon for Lock Screen / UAC).
-    if (!cap->dxgiValid || (nowTick - cap->lastDesktopCheckTick >= 150)) {
-        cap->lastDesktopCheckTick = nowTick;
-        int32_t deskRc = sync_current_thread_to_input_desktop_impl(nullptr);
-        if (deskRc == -5) {
-            // Active desktop is Winlogon/Secure Desktop and caller is not running as NT AUTHORITY\SYSTEM.
-            // Never fall through to BitBlt (which fails silently and produces an all-black frame).
-            reset_dxgi_state(cap);
-            return -10;
-        }
-        if (deskRc == 2) {
-            // Active input desktop changed (e.g. Default <-> Winlogon): recreate DXGI on the new desktop.
-            cap->formatMismatchPermanent = false;
-            init_dxgi_duplication(cap);
-        }
-    }
-
-    // If output dimensions changed (e.g. dynamic quality tier / bitrate scaling right after stream start),
-    // force an immediate full frame into out_bgra even if the desktop itself is completely static!
-    if (dst_width != cap->lastDstW || dst_height != cap->lastDstH) {
-        cap->forceInitialFrame = true;
-    }
-
-    // Automatically recover DXGI Desktop Duplication after transient ACCESS_LOST / desktop transitions.
-    if (!cap->dxgiValid && !cap->formatMismatchPermanent && (nowTick - cap->lastReinitAttemptTick >= cap->reinitCooldownMs)) {
-        init_dxgi_duplication(cap);
-    }
-
-    if (cap->dxgiValid && cap->duplication && cap->stagingTex) {
-        auto reuseStagingFrame = [&]() -> bool {
-            if (!cap->stagingValid || !cap->context) return false;
-            D3D11_MAPPED_SUBRESOURCE mapped = {};
-            if (FAILED(cap->context->Map(cap->stagingTex.Get(), 0, D3D11_MAP_READ, 0, &mapped)) || !mapped.pData) {
-                return false;
-            }
-            const uint8_t *srcBase = static_cast<const uint8_t *>(mapped.pData);
-            resample_bgra_area_bilinear(
-                srcBase,
-                static_cast<int32_t>(mapped.RowPitch),
-                cap->screenW,
-                cap->screenH,
-                out_bgra,
-                targetStride,
-                dst_width,
-                dst_height
-            );
-            cap->context->Unmap(cap->stagingTex.Get(), 0);
-            cap->lastDstW = dst_width;
-            cap->lastDstH = dst_height;
-            if (out_frame_hash) {
-                *out_frame_hash = compute_bgra_fast_hash(out_bgra, dst_width, dst_height, targetStride);
-            }
-            return true;
-        };
-
-        ComPtr<IDXGIResource> desktopRes;
-        DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
-        HRESULT hr = cap->duplication->AcquireNextFrame(16, &frameInfo, &desktopRes);
-        if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
-            if (!cap->forceInitialFrame) {
-                return 0; // Desktop unchanged
-            }
-            cap->forceInitialFrame = false;
-            if (reuseStagingFrame()) {
-                return 1;
-            }
-            // Right after desktop switch or DXGI re-init, the new desktop (e.g. static LogonUI) may have
-            // finished painting before DuplicateOutput attached; fall through once to GDI BitBlt to grab it.
-        } else if (SUCCEEDED(hr) && desktopRes) {
-            // LastPresentTime == 0 indicates a cursor-only update with no new DWM desktop present.
-            // Only fall through to GDI BitBlt on Frame #0 before DXGI has populated stagingTex;
-            // once stagingValid is true, treat cursor-only updates as unchanged desktop (never
-            // interleave single GDI BitBlt frames into an active DXGI stream).
-            if (frameInfo.LastPresentTime.QuadPart == 0) {
-                cap->duplication->ReleaseFrame();
-                if (cap->stagingValid) {
-                    if (!cap->forceInitialFrame) {
-                        return 0;
-                    }
-                    cap->forceInitialFrame = false;
-                    if (reuseStagingFrame()) {
-                        return 1;
-                    }
-                }
-            } else {
-                ComPtr<ID3D11Texture2D> desktopTex;
-                bool copied = false;
-                bool formatMismatch = false;
-                bool sizeChanged = false;
-                if (SUCCEEDED(desktopRes.As(&desktopTex)) && desktopTex) {
-                    D3D11_TEXTURE2D_DESC srcDesc = {};
-                    desktopTex->GetDesc(&srcDesc);
-                    if (srcDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
-                        // Display is in 10-bit / HDR / FP16 WCG format; switch cleanly to sRGB tone-mapped GDI capture
-                        formatMismatch = true;
-                    } else if (srcDesc.Width != static_cast<UINT>(cap->screenW) ||
-                               srcDesc.Height != static_cast<UINT>(cap->screenH)) {
-                        sizeChanged = true;
-                    } else {
-                        cap->context->CopyResource(cap->stagingTex.Get(), desktopTex.Get());
-                        D3D11_MAPPED_SUBRESOURCE mapped = {};
-                        if (SUCCEEDED(cap->context->Map(cap->stagingTex.Get(), 0, D3D11_MAP_READ, 0, &mapped)) && mapped.pData) {
-                            const uint8_t *srcBase = static_cast<const uint8_t *>(mapped.pData);
-                            resample_bgra_area_bilinear(
-                                srcBase,
-                                static_cast<int32_t>(mapped.RowPitch),
-                                cap->screenW,
-                                cap->screenH,
-                                out_bgra,
-                                targetStride,
-                                dst_width,
-                                dst_height
-                            );
-                            cap->context->Unmap(cap->stagingTex.Get(), 0);
-                            copied = true;
-                        }
-                    }
-                }
-                cap->duplication->ReleaseFrame();
-                if (formatMismatch) {
-                    cap->formatMismatchPermanent = true;
-                    reset_dxgi_state(cap);
-                } else if (sizeChanged) {
-                    init_dxgi_duplication(cap);
-                } else if (copied) {
-                    cap->stagingValid = true;
-                    cap->forceInitialFrame = false;
-                    cap->lastDstW = dst_width;
-                    cap->lastDstH = dst_height;
-                    if (out_frame_hash) {
-                        *out_frame_hash = compute_bgra_fast_hash(out_bgra, dst_width, dst_height, targetStride);
-                    }
-                    return 1;
-                }
-            }
-        } else if (hr == DXGI_ERROR_ACCESS_LOST ||
-                   hr == DXGI_ERROR_DEVICE_REMOVED ||
-                   hr == DXGI_ERROR_DEVICE_RESET ||
-                   hr == E_ACCESSDENIED) {
-            reset_dxgi_state(cap);
-            cap->lastDesktopCheckTick = nowTick;
-            int32_t deskRc = sync_current_thread_to_input_desktop_impl(nullptr);
-            if (deskRc == -5) {
-                return -10; // Secure Desktop active without SYSTEM privilege
-            }
-            // Attempt immediate DXGI re-creation on the new desktop (e.g. Winlogon when running as SYSTEM);
-            // fall through to GDI BitBlt on this single transition tick so LogonUI renders instantaneously.
-            init_dxgi_duplication(cap);
-        }
-    }
-
-    // Reliable GDI fallback on the synced input desktop (also renders LogonUI / UAC cleanly as SYSTEM).
-    HDC screenDC = GetDC(nullptr);
-    if (!screenDC) return -2;
-    int32_t scrW = 0, scrH = 0;
-    query_physical_screen_size(&scrW, &scrH);
-
-    BITMAPINFO bmi = {};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = scrW;
-    bmi.bmiHeader.biHeight = -scrH;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void *dibBits = nullptr;
-    HDC memDC = CreateCompatibleDC(screenDC);
-    HBITMAP dib = CreateDIBSection(screenDC, &bmi, DIB_RGB_COLORS, &dibBits, nullptr, 0);
-    int32_t rc = -3;
-    if (dib && dibBits) {
-        HGDIOBJ old = SelectObject(memDC, dib);
-        BOOL bltOk = BitBlt(memDC, 0, 0, scrW, scrH, screenDC, 0, 0, SRCCOPY | CAPTUREBLT);
-        if (!bltOk) {
-            DWORD bltErr = GetLastError();
-            rc = (bltErr == ERROR_ACCESS_DENIED) ? -10 : -4;
-        } else {
-            GdiFlush();
-            resample_bgra_area_bilinear(
-                static_cast<const uint8_t *>(dibBits),
-                scrW * 4,
-                scrW,
-                scrH,
-                out_bgra,
-                targetStride,
-                dst_width,
-                dst_height
-            );
-            if (out_frame_hash) {
-                *out_frame_hash = compute_bgra_fast_hash(out_bgra, dst_width, dst_height, targetStride);
-            }
-            cap->lastDstW = dst_width;
-            cap->lastDstH = dst_height;
-            rc = 1;
-        }
-        SelectObject(memDC, old);
-    }
-    if (dib) DeleteObject(dib);
-    if (memDC) DeleteDC(memDC);
-    ReleaseDC(nullptr, screenDC);
-    return rc;
 }
 
 // ============================================================================

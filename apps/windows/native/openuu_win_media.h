@@ -15,7 +15,7 @@ extern "C" {
 
 typedef struct OpenUUWinEncoder OpenUUWinEncoder;
 typedef struct OpenUUWinDecoder OpenUUWinDecoder;
-typedef struct OpenUUDxgiCapturer OpenUUDxgiCapturer;
+typedef struct OpenUUDesktopCapturer OpenUUDesktopCapturer;
 typedef struct OpenUUWinAacEncoder OpenUUWinAacEncoder;
 typedef struct OpenUUWinAacDecoder OpenUUWinAacDecoder;
 typedef struct OpenUUWasapiLoopback OpenUUWasapiLoopback;
@@ -132,20 +132,47 @@ OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
     uint64_t *out_frame_hash
 );
 
-/// Create a DXGI Desktop Duplication capturer (with automatic GDI BitBlt fallback) for the primary monitor.
-OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t *out_screen_w, int32_t *out_screen_h);
+/// Create a desktop capturer for the primary monitor:
+/// - `use_shm_bridge == 0` (normal user-mode): runs Windows.Graphics.Capture (`CreateForMonitor`) directly in-process.
+/// - `use_shm_bridge != 0` (SYSTEM service mode): runs dual-state capture - reads WGC frames from the user-mode
+///   `--wgc-helper` shared memory on the `Default` desktop and switches to pure GDI `BitBlt` on `Winlogon`/UAC.
+OPENUU_MEDIA_API OpenUUDesktopCapturer *openuu_desktop_capturer_create(
+    int32_t use_shm_bridge,
+    int32_t *out_screen_w,
+    int32_t *out_screen_h
+);
 
-OPENUU_MEDIA_API void openuu_dxgi_capturer_destroy(OpenUUDxgiCapturer *cap);
+/// In SYSTEM dual-state mode (`use_shm_bridge != 0`), create or re-attach the shared memory & FrameReady event
+/// secured with a DACL granting access only to `NT AUTHORITY\SYSTEM` and `user_sid_utf8` (the active console user).
+/// Pass NULL/empty `shm_name_utf8` to detach the current SHM cleanly (e.g. on user logout).
+/// Returns 0 on success, <0 on error.
+OPENUU_MEDIA_API int32_t openuu_desktop_capturer_attach_shm(
+    OpenUUDesktopCapturer *cap,
+    const char *shm_name_utf8,
+    const char *user_sid_utf8
+);
+
+OPENUU_MEDIA_API void openuu_desktop_capturer_destroy(OpenUUDesktopCapturer *cap);
 
 /// Capture the desktop scaled into `dst_width x dst_height` top-down BGRA32.
-/// Returns 1 on frame captured, 0 on unchanged/timeout, -10 on secure desktop access denied, <0 on error.
-OPENUU_MEDIA_API int32_t openuu_dxgi_capturer_grab_bgra(
-    OpenUUDxgiCapturer *cap,
+/// Returns 1 on frame captured, 0 on unchanged/timeout, -10 on secure desktop access denied (user mode), <0 on error.
+OPENUU_MEDIA_API int32_t openuu_desktop_capturer_grab_bgra(
+    OpenUUDesktopCapturer *cap,
     int32_t dst_width,
     int32_t dst_height,
     uint8_t *out_bgra,
     int32_t out_stride,
     uint64_t *out_frame_hash
+);
+
+/// Blocking entry point for the user-session `--wgc-helper` child process spawned by `OpenUUService` (`--service-host`).
+/// Opens `shm_name_utf8` created by the SYSTEM parent, runs WGC (`CreateForMonitor`, cursor & border disabled),
+/// writes frames into SHM while `captureRequested == 1`, enters standby on secure desktop or when paused,
+/// and exits cleanly when `stopRequested == 1` or `parent_pid` exits.
+/// Returns 0 on normal exit, non-zero on fatal startup error.
+OPENUU_MEDIA_API int32_t openuu_wgc_helper_run(
+    const char *shm_name_utf8,
+    uint32_t parent_pid
 );
 
 /// Attach the calling thread (which must own no windows or hooks) to the currently active input desktop

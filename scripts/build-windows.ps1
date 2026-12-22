@@ -70,8 +70,9 @@ $vMaj = if ($verNums.Count -ge 1) { [int]$verNums[0] } else { 0 }
 $vMin = if ($verNums.Count -ge 2) { [int]$verNums[1] } else { 0 }
 $vPat = if ($verNums.Count -ge 3) { [int]$verNums[2] } else { 0 }
 
-Write-Host "==> 2/5 Building openuu_win_media.dll (Media Foundation & DXGI/DWM helper)..."
+Write-Host "==> 2/5 Building openuu_win_media.dll (Media Foundation & WGC/DWM helper)..."
 $cppSrc = Join-Path $RootDir "apps\windows\native\openuu_win_media.cpp"
+$wgcSrc = Join-Path $RootDir "apps\windows\native\openuu_wgc_capture.cpp"
 $mediaDllOut = Join-Path $nativeOutDir "openuu_win_media.dll"
 $mediaRcPath = Join-Path $nativeOutDir "openuu_win_media.rc"
 @"
@@ -104,56 +105,58 @@ BEGIN
 END
 "@ | Set-Content -Encoding ascii $mediaRcPath
 
-$mingwClang = Get-Command "x86_64-w64-mingw32-clang++.exe" -ErrorAction SilentlyContinue
-$clang = Get-Command "clang++.exe" -ErrorAction SilentlyContinue
 $msvcCl = Get-Command "cl.exe" -ErrorAction SilentlyContinue
-$rcExe = Get-Command "rc.exe" -ErrorAction SilentlyContinue
-$windres = Get-Command "x86_64-w64-mingw32-windres.exe" -ErrorAction SilentlyContinue
-if (-not $windres) { $windres = Get-Command "llvm-windres.exe" -ErrorAction SilentlyContinue }
-
-if ($msvcCl) {
-    Push-Location $nativeOutDir
-    try {
-        $resArgs = @()
-        if ($rcExe) {
-            $mediaResPath = Join-Path $nativeOutDir "openuu_win_media.res"
-            & $rcExe.Source /nologo /fo $mediaResPath $mediaRcPath
-            if ($LASTEXITCODE -eq 0 -and (Test-Path $mediaResPath)) {
-                $resArgs += $mediaResPath
+if (-not $msvcCl) {
+    $vswhere = Join-Path "${env:ProgramFiles(x86)}" "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($vsPath) {
+            $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $vcvars) {
+                Write-Host "    Importing MSVC x64 toolchain from $vsPath ..."
+                $envDump = cmd /c "`"$vcvars`" >nul && set"
+                foreach ($line in $envDump) {
+                    if ($line -match '^([^=]+)=(.*)$') {
+                        [Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
+                    }
+                }
+                $msvcCl = Get-Command "cl.exe" -ErrorAction SilentlyContinue
             }
         }
-        & $msvcCl.Source /nologo /O2 /EHsc /std:c++17 /DUNICODE /D_UNICODE /LD $cppSrc @resArgs `
-            /Fe:$mediaDllOut `
-            mfplat.lib mf.lib mfuuid.lib d3d11.lib dxgi.lib dwmapi.lib gdi32.lib user32.lib ole32.lib oleaut32.lib strmiids.lib winmm.lib uuid.lib
-        if ($LASTEXITCODE -ne 0) { throw "MSVC cl.exe failed with exit code $LASTEXITCODE" }
-    }
-    finally {
-        Pop-Location
     }
 }
-elseif ($mingwClang) {
+$rcExe = Get-Command "rc.exe" -ErrorAction SilentlyContinue
+
+if (-not $msvcCl) {
+    throw "MSVC x64 cl.exe not found. Windows.Graphics.Capture (C++/WinRT) requires Visual Studio 2022 Build Tools with Windows 10/11 SDK."
+}
+
+Push-Location $nativeOutDir
+try {
     $resArgs = @()
-    if ($windres) {
-        $mediaResObj = Join-Path $nativeOutDir "openuu_win_media.res.o"
-        & $windres.Source -i $mediaRcPath -o $mediaResObj -O coff
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $mediaResObj)) {
-            $resArgs += $mediaResObj
+    if ($rcExe) {
+        $mediaResPath = Join-Path $nativeOutDir "openuu_win_media.res"
+        & $rcExe.Source /nologo /fo $mediaResPath $mediaRcPath
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $mediaResPath)) {
+            $resArgs += $mediaResPath
         }
     }
-    & $mingwClang.Source -O3 -std=c++17 -shared -DUNICODE -D_UNICODE `
-        $cppSrc @resArgs -o $mediaDllOut `
-        -lmfplat -lmf -lmfuuid -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32 -lole32 -loleaut32 -lstrmiids -lwinmm -luuid `
-        "-static-libgcc" "-static-libstdc++" "-Wl,-Bstatic" "-lwinpthread" "-Wl,-Bdynamic"
-    if ($LASTEXITCODE -ne 0) { throw "x86_64-w64-mingw32-clang++ failed with exit code $LASTEXITCODE" }
+    $mediaObj = Join-Path $nativeOutDir "openuu_win_media.obj"
+    $wgcObj = Join-Path $nativeOutDir "openuu_wgc_capture.obj"
+
+    & $msvcCl.Source /nologo /c /O2 /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE $cppSrc /Fo:$mediaObj
+    if ($LASTEXITCODE -ne 0) { throw "MSVC compile openuu_win_media.cpp failed with exit code $LASTEXITCODE" }
+
+    & $msvcCl.Source /nologo /c /O2 /EHsc /std:c++17 /permissive- /Zc:__cplusplus /bigobj /utf-8 /DUNICODE /D_UNICODE $wgcSrc /Fo:$wgcObj
+    if ($LASTEXITCODE -ne 0) { throw "MSVC compile openuu_wgc_capture.cpp failed with exit code $LASTEXITCODE" }
+
+    & $msvcCl.Source /nologo /LD $mediaObj $wgcObj @resArgs `
+        /Fe:$mediaDllOut `
+        mfplat.lib mf.lib mfuuid.lib d3d11.lib dxgi.lib dwmapi.lib gdi32.lib user32.lib advapi32.lib ole32.lib oleaut32.lib strmiids.lib winmm.lib uuid.lib windowsapp.lib
+    if ($LASTEXITCODE -ne 0) { throw "MSVC link openuu_win_media.dll failed with exit code $LASTEXITCODE" }
 }
-elseif ($clang) {
-    & $clang.Source -O3 -std=c++17 -shared -DUNICODE -D_UNICODE `
-        $cppSrc -o $mediaDllOut `
-        -lmfplat -lmf -lmfuuid -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32 -lole32 -loleaut32 -lstrmiids -lwinmm -luuid
-    if ($LASTEXITCODE -ne 0) { throw "clang++ failed with exit code $LASTEXITCODE" }
-}
-else {
-    throw "No C++17 compiler found (install LLVM-MinGW or Visual Studio Build Tools)."
+finally {
+    Pop-Location
 }
 
 function Test-PublishDirLocked([string]$Dir) {

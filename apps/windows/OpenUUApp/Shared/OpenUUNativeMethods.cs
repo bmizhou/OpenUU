@@ -496,19 +496,36 @@ internal static unsafe class OpenUUNativeMethods
     );
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr openuu_dxgi_capturer_create(out int outScreenW, out int outScreenH);
+    internal static extern IntPtr openuu_desktop_capturer_create(
+        int useShmBridge,
+        out int outScreenW,
+        out int outScreenH
+    );
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void openuu_dxgi_capturer_destroy(IntPtr cap);
+    internal static extern int openuu_desktop_capturer_attach_shm(
+        IntPtr cap,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? shmName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? userSid
+    );
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int openuu_dxgi_capturer_grab_bgra(
+    internal static extern void openuu_desktop_capturer_destroy(IntPtr cap);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_desktop_capturer_grab_bgra(
         IntPtr cap,
         int dstWidth,
         int dstHeight,
         byte* outBgra,
         int outStride,
         out ulong outFrameHash
+    );
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_wgc_helper_run(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string shmName,
+        uint parentPid
     );
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]

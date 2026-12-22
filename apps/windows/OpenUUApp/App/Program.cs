@@ -10,6 +10,7 @@ using OpenUU.Service;
 /// <list type="bullet">
 ///   <item><description><c>--service</c>: Session 0 Windows Service supervisor (<c>OpenUUService</c>, <c>LocalSystem</c>).</description></item>
 ///   <item><description><c>--service-host</c>: Session 1 headless <c>SYSTEM</c> Host worker with <c>Winlogon</c>/UAC desktop access.</description></item>
+///   <item><description><c>--wgc-helper</c>: Session 1 user-mode WGC capture child process spawned on-demand by <c>--service-host</c>.</description></item>
 ///   <item><description><c>--install-service</c> / <c>--uninstall-service</c> / <c>--start-service</c> / <c>--stop-service</c>: SCM management CLI.</description></item>
 ///   <item><description>Default (no service flags): Standard interactive WPF GUI application.</description></item>
 /// </list>
@@ -24,6 +25,9 @@ public static class Program
 
         if (HasFlag(args, "--service-host"))
             return ServiceHostWorker.Run(args);
+
+        if (HasFlag(args, "--wgc-helper"))
+            return WgcUserHelperRunner.Run(args);
 
         if (HasFlag(args, "--install-service"))
             return WindowsServiceManager.RunCliInstall(args);
