@@ -92,6 +92,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         }
     }
 
+    private readonly RemoteCursorManager _cursorManager = new();
     private string _statusMessage = L10n.T("sess.disconnected");
     private StreamNetworkTier? _lastLinkTier;
     private uint _lastLinkRttMs;
@@ -593,8 +594,9 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                     {
                         if (!string.IsNullOrEmpty(evt.Kind))
                         {
+                            var cursor = _cursorManager.Apply(evt.Kind);
                             foreach (var win in _proxyWindows.Values)
-                                win.ApplyRemoteCursor(evt.Kind);
+                                win.SetRemoteCursor(cursor);
                         }
                         break;
                     }
@@ -820,6 +822,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     {
         Bridge.Disconnect();
         CleanupSessionWindows();
+        _cursorManager.Reset();
         ConnectingStartedAtUtc = null;
         _lastLinkTier = null;
         _lastLinkRttMs = 0;
@@ -1027,6 +1030,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         pw.SetLanUnlimitedAvailable(LanUnlimitedQualityEnabled && _lastLinkTier != StreamNetworkTier.WanRelay);
         pw.SetRemoteHostOs(_remoteHostOs);
         pw.SetHostScreenPower(_hostScreenPower);
+        pw.SetRemoteCursor(_cursorManager.CurrentCursor);
         pw.OnToggleAudioMute = () => IsAudioMuted = !IsAudioMuted;
         pw.OnSelectQualityMode = mode => ApplyStreamQuality(mode, PreferHevc);
         pw.OnDisplayLongEdgeChanged = UpdateDisplayLongEdge;
@@ -1153,6 +1157,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     public void Dispose()
     {
         CleanupSessionWindows();
+        _cursorManager.Dispose();
         AudioPlayer.Dispose();
         VideoRouter.Dispose();
         Bridge.Dispose();

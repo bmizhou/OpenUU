@@ -122,6 +122,7 @@ public static class Win32Interop
     internal const int IDC_HELP = 32651;
     internal const uint BI_RGB = 0;
     internal const uint DIB_RGB_COLORS = 0;
+    internal const uint DI_NORMAL = 0x0003;
 
     // Power management
     internal const uint ES_CONTINUOUS = 0x80000000;
@@ -419,13 +420,29 @@ public static class Win32Interop
         uint offset
     );
 
+    [DllImport("user32.dll")]
+    internal static extern bool DrawIconEx(
+        IntPtr hdc,
+        int xLeft,
+        int yTop,
+        IntPtr hIcon,
+        int cxWidth,
+        int cyWidth,
+        uint istepIfAniCur,
+        IntPtr hbrFlickerFreeDraw,
+        uint diFlags
+    );
+
+    [DllImport("gdi32.dll")]
+    internal static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObject);
+
     [DllImport("gdi32.dll")]
     internal static extern IntPtr CreateBitmap(
         int nWidth,
         int nHeight,
         uint nPlanes,
         uint nBitCount,
-        IntPtr lpBits
+        byte[] lpBits
     );
 
     [DllImport("user32.dll")]

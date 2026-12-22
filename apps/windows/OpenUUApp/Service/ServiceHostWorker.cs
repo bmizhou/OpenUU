@@ -403,6 +403,8 @@ public sealed class ServiceHostWorker : IDisposable
                 {
                     string bid = evt.BundleId ?? "";
                     uint wid = evt.WindowId ?? 0;
+                    _inputInjector.SetRemoteClientActive(true);
+                    _inputInjector.ResetCursorCache();
                     _dispatcher.BeginInvoke(() =>
                     {
                         if (wid != 0) _captureManager.FocusAndShareSpecificWindow(bid, wid);

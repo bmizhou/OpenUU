@@ -201,15 +201,17 @@ internal sealed class RemoteCursorManager : IDisposable
             _hasCustomCursor = true;
             _lastSystemCursorId = 0;
             CurrentCursor = cursor;
+            OpenUULogger.Shared.Debug("CURSOR", $"Client applied CUR_IMG hash={hash} {w}x{h} hot=({hx},{hy})");
             return CurrentCursor;
         }
-        catch
+        catch (Exception ex)
         {
+            OpenUULogger.Shared.Warn("CURSOR", $"Client CUR_IMG decode failed: {ex.Message}");
             return CurrentCursor;
         }
     }
 
-    private static System.Windows.Input.Cursor? CreateNativeCursorFromBgra(byte[] bgra, int width, int height, int hotX, int hotY)
+    internal static System.Windows.Input.Cursor? CreateNativeCursorFromBgra(byte[] bgra, int width, int height, int hotX, int hotY)
     {
         var bmi = new Win32Interop.BITMAPINFO
         {
@@ -235,7 +237,11 @@ internal sealed class RemoteCursorManager : IDisposable
         try
         {
             Marshal.Copy(bgra, 0, pBits, bgra.Length);
-            hbmMask = Win32Interop.CreateBitmap(width, height, 1, 1, IntPtr.Zero);
+            // Win32 CreateBitmap scanlines are WORD (16-bit) aligned; passing an explicit zeroed mask
+            // guarantees defined bits (passing NULL leaves the monochrome mask uninitialized).
+            int maskStride = ((width + 15) / 16) * 2;
+            byte[] maskBits = new byte[maskStride * height];
+            hbmMask = Win32Interop.CreateBitmap(width, height, 1, 1, maskBits);
             if (hbmMask == IntPtr.Zero)
                 return null;
 
@@ -262,10 +268,9 @@ internal sealed class RemoteCursorManager : IDisposable
         }
     }
 
-    public void Dispose()
+    public void Reset()
     {
-        if (_disposed) return;
-        _disposed = true;
+        CurrentCursor = System.Windows.Input.Cursors.Arrow;
         foreach (var cur in _customCache.Values)
         {
             try { cur.Dispose(); } catch { }
@@ -274,6 +279,14 @@ internal sealed class RemoteCursorManager : IDisposable
         _cacheOrder.Clear();
         _lastCustomCursor = null;
         _hasCustomCursor = false;
+        _lastSystemCursorId = 0;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Reset();
     }
 
     private sealed class SafeCursorHandle : SafeHandleZeroOrMinusOneIsInvalid

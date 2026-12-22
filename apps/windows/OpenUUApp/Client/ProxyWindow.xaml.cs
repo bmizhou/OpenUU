@@ -135,7 +135,7 @@ public partial class ProxyWindow : Window
     private uint? _remoteCopyClipboardSeq;
     private readonly List<DragOutItemDescriptor> _pendingDragOutItems = new();
     private readonly Dictionary<int, (uint WindowId, uint CgKey, uint Modifiers)> _activeSentKeys = new();
-    private readonly RemoteCursorManager _cursorManager = new();
+    private System.Windows.Input.Cursor _remoteCursor = System.Windows.Input.Cursors.Arrow;
 
     private (Rect ParentBounds, double RelX, double RelY, System.Windows.Size FallbackSize)? _popoverPlacement;
 
@@ -277,14 +277,13 @@ public partial class ProxyWindow : Window
             }
             TeardownDetachedBar();
             InteractiveSurface.Cursor = null;
-            _cursorManager.Dispose();
             _hudIdleTimer?.Stop();
             _settleAspectCts?.Cancel();
             if (!_isClosingProgrammatically && _currentWindowId != 0)
                 OnWindowClosedByUser?.Invoke(_currentWindowId);
         };
 
-        InteractiveSurface.MouseEnter += (_, _) => InteractiveSurface.Cursor = _cursorManager.CurrentCursor;
+        InteractiveSurface.MouseEnter += (_, _) => InteractiveSurface.Cursor = _remoteCursor;
         InteractiveSurface.MouseMove += OnSurfaceMouseMove;
         InteractiveSurface.MouseLeave += OnSurfaceMouseLeave;
         InteractiveSurface.MouseDown += OnSurfaceMouseDown;
@@ -457,6 +456,7 @@ public partial class ProxyWindow : Window
                     {
                         ApplyVideoScalingMode();
                         ReportDisplayLongEdge(forceExact: true);
+                        InteractiveSurface.Focus();
                     }));
                 }
                 else
@@ -983,9 +983,12 @@ public partial class ProxyWindow : Window
         }, ct);
     }
 
-    public void ApplyRemoteCursor(string kind)
+    public void SetRemoteCursor(System.Windows.Input.Cursor cursor)
     {
-        InteractiveSurface.Cursor = _cursorManager.Apply(kind);
+        _remoteCursor = cursor;
+        InteractiveSurface.Cursor = cursor;
+        if (InteractiveSurface.IsMouseOver)
+            Mouse.UpdateCursor();
     }
 
     public void SetLinkBadge(string? badge)

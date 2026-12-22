@@ -121,6 +121,8 @@ public sealed class InputInjector : IDisposable
     public void HandleControlEvent(ControlEventMessage msg)
     {
         if (_disposed) return;
+        if (!_remoteClientActive)
+            _remoteClientActive = true;
         _queue.TryAdd(() => ProcessControlEvent(msg));
     }
 
@@ -137,6 +139,20 @@ public sealed class InputInjector : IDisposable
             var names = string.Join(", ", filePaths.Select(System.IO.Path.GetFileName));
             OnDebugLog?.Invoke(L10n.F("host.input_pasted", names));
         });
+    }
+
+    public void ResetCursorCache()
+    {
+        _cursorTracker.RequestReset();
+        if (!_disposed && _remoteClientActive)
+        {
+            _queue.TryAdd(() =>
+            {
+                if (_disposed || !_remoteClientActive) return;
+                EnsureInputThreadSyncedToDesktop(forceNow: false);
+                InspectAndEmitCursor();
+            });
+        }
     }
 
     public void SetRemoteClientActive(bool active)

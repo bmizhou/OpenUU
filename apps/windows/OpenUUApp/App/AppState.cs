@@ -1137,6 +1137,8 @@ public sealed class AppState : ObservableBase, IDisposable
                 {
                     string bid = evt.BundleId ?? "";
                     uint wid = evt.WindowId ?? 0;
+                    InputInjector.SetRemoteClientActive(true);
+                    InputInjector.ResetCursorCache();
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
                         if (wid != 0) CaptureManager.FocusAndShareSpecificWindow(bid, wid);
