@@ -22,6 +22,7 @@ public static class Win32Interop
     internal const uint WS_CHILD = 0x40000000;
     internal const uint WS_MINIMIZE = 0x20000000;
     internal const uint WS_DISABLED = 0x08000000;
+    internal const uint WS_THICKFRAME = 0x00040000;
     internal const uint WS_EX_TOOLWINDOW = 0x00000080;
     internal const uint WS_EX_TOPMOST = 0x00000008;
     internal const uint WS_EX_APPWINDOW = 0x00040000;
@@ -103,16 +104,24 @@ public static class Win32Interop
     internal const int SM_CXSCREEN = 0;
     internal const int SM_CYSCREEN = 1;
 
-    // Standard system cursor IDs
+    // Standard system cursor IDs & flags
+    internal const uint CURSOR_SHOWING = 0x00000001;
     internal const int IDC_ARROW = 32512;
     internal const int IDC_IBEAM = 32513;
+    internal const int IDC_WAIT = 32514;
     internal const int IDC_CROSS = 32515;
+    internal const int IDC_UPARROW = 32516;
     internal const int IDC_SIZENWSE = 32642;
     internal const int IDC_SIZENESW = 32643;
     internal const int IDC_SIZEWE = 32644;
     internal const int IDC_SIZENS = 32645;
     internal const int IDC_SIZEALL = 32646;
+    internal const int IDC_NO = 32648;
     internal const int IDC_HAND = 32649;
+    internal const int IDC_APPSTARTING = 32650;
+    internal const int IDC_HELP = 32651;
+    internal const uint BI_RGB = 0;
+    internal const uint DIB_RGB_COLORS = 0;
 
     // Power management
     internal const uint ES_CONTINUOUS = 0x80000000;
@@ -319,6 +328,105 @@ public static class Win32Interop
 
     [DllImport("user32.dll")]
     internal static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ICONINFO
+    {
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BITMAP
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColors;
+    }
+
+    [DllImport("user32.dll")]
+    internal static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")]
+    internal static extern int GetObjectBitmap(IntPtr hObject, int nCount, out BITMAP lpObject);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    internal static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    internal static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    internal static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    internal static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    internal static extern int GetDIBits(
+        IntPtr hdc,
+        IntPtr hbm,
+        uint start,
+        uint cLines,
+        [Out] byte[] lpvBits,
+        ref BITMAPINFO lpbmi,
+        uint usage
+    );
+
+    [DllImport("gdi32.dll")]
+    internal static extern IntPtr CreateDIBSection(
+        IntPtr hdc,
+        ref BITMAPINFO pbmi,
+        uint usage,
+        out IntPtr ppvBits,
+        IntPtr hSection,
+        uint offset
+    );
+
+    [DllImport("gdi32.dll")]
+    internal static extern IntPtr CreateBitmap(
+        int nWidth,
+        int nHeight,
+        uint nPlanes,
+        uint nBitCount,
+        IntPtr lpBits
+    );
 
     [DllImport("user32.dll")]
     internal static extern IntPtr WindowFromPoint(POINT Point);

@@ -301,9 +301,11 @@ public sealed class ServiceHostWorker : IDisposable
                     PushHostAppListToClient();
                     _notificationMonitor.Start();
                     _captureManager.RequestAllKeyframes();
+                    _inputInjector.SetRemoteClientActive(true);
                 }
                 else if (msg.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
                 {
+                    _inputInjector.SetRemoteClientActive(false);
                     _clientRequestedAudioEnabled = true;
                     _clientRequestedMuteHost = null;
                     _hostLinkBadge = "";

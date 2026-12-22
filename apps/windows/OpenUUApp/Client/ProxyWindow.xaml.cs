@@ -135,7 +135,7 @@ public partial class ProxyWindow : Window
     private uint? _remoteCopyClipboardSeq;
     private readonly List<DragOutItemDescriptor> _pendingDragOutItems = new();
     private readonly Dictionary<int, (uint WindowId, uint CgKey, uint Modifiers)> _activeSentKeys = new();
-    private System.Windows.Input.Cursor _remoteCursor = System.Windows.Input.Cursors.Arrow;
+    private readonly RemoteCursorManager _cursorManager = new();
 
     private (Rect ParentBounds, double RelX, double RelY, System.Windows.Size FallbackSize)? _popoverPlacement;
 
@@ -276,12 +276,15 @@ public partial class ProxyWindow : Window
                 _hwndSource = null;
             }
             TeardownDetachedBar();
+            InteractiveSurface.Cursor = null;
+            _cursorManager.Dispose();
             _hudIdleTimer?.Stop();
             _settleAspectCts?.Cancel();
             if (!_isClosingProgrammatically && _currentWindowId != 0)
                 OnWindowClosedByUser?.Invoke(_currentWindowId);
         };
 
+        InteractiveSurface.MouseEnter += (_, _) => InteractiveSurface.Cursor = _cursorManager.CurrentCursor;
         InteractiveSurface.MouseMove += OnSurfaceMouseMove;
         InteractiveSurface.MouseLeave += OnSurfaceMouseLeave;
         InteractiveSurface.MouseDown += OnSurfaceMouseDown;
@@ -365,7 +368,8 @@ public partial class ProxyWindow : Window
                 _sizeMoveDidResize = false;
                 {
                     bool isFullDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
-                    _isProportionalScaleResize = _isUserBorderResizing && (isFullDesktop || IsProportionalScaleModifierPressed());
+                    bool wantRemoteResize = !isFullDesktop && IsRemoteWindowResizeModifierPressed();
+                    _isProportionalScaleResize = _isUserBorderResizing && !wantRemoteResize;
                 }
                 if (_isUserBorderResizing)
                     _capsuleMaximizeSnapshot = null;
@@ -382,9 +386,10 @@ public partial class ProxyWindow : Window
                 {
                     bool wasResizing = _isUserBorderResizing;
                     bool isFullDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
+                    bool wantRemoteResize = !isFullDesktop && IsRemoteWindowResizeModifierPressed();
                     _isUserBorderResizing = true;
                     _capsuleMaximizeSnapshot = null;
-                    if (!_isProportionalScaleResize && (isFullDesktop || IsProportionalScaleModifierPressed()))
+                    if (!_isProportionalScaleResize && !wantRemoteResize)
                     {
                         _isProportionalScaleResize = true;
                         VideoImage.Stretch = Stretch.Fill;
@@ -475,7 +480,12 @@ public partial class ProxyWindow : Window
         return IntPtr.Zero;
     }
 
-    private static bool IsProportionalScaleModifierPressed() =>
+    /// <summary>
+    /// Default border drag / titlebar double-click scales the local display size proportionally
+    /// without altering the remote window. Hold Ctrl on a single window to explicitly resize the
+    /// remote resizable window on the Host.
+    /// </summary>
+    private static bool IsRemoteWindowResizeModifierPressed() =>
         (Keyboard.Modifiers & ModifierKeys.Control) != 0;
 
     private void ApplyProportionalSizingRect(int edge, IntPtr rectPtr)
@@ -975,17 +985,7 @@ public partial class ProxyWindow : Window
 
     public void ApplyRemoteCursor(string kind)
     {
-        _remoteCursor = kind switch
-        {
-            "ibeam" => System.Windows.Input.Cursors.IBeam,
-            "pointing_hand" => System.Windows.Input.Cursors.Hand,
-            "resize_lr" or "resize_left" or "resize_right" => System.Windows.Input.Cursors.SizeWE,
-            "resize_ud" or "resize_up" or "resize_down" => System.Windows.Input.Cursors.SizeNS,
-            "open_hand" or "closed_hand" => System.Windows.Input.Cursors.SizeAll,
-            "crosshair" => System.Windows.Input.Cursors.Cross,
-            _ => System.Windows.Input.Cursors.Arrow
-        };
-        InteractiveSurface.Cursor = _remoteCursor;
+        InteractiveSurface.Cursor = _cursorManager.Apply(kind);
     }
 
     public void SetLinkBadge(string? badge)
@@ -1232,7 +1232,7 @@ public partial class ProxyWindow : Window
         }
 
         long now = Environment.TickCount64;
-        if (now - _lastHoverSentMs < 32) return;
+        if (now - _lastHoverSentMs < 8) return;
         _lastHoverSentMs = now;
 
         var (hx, hy) = MapRemotePoint(local);
@@ -2012,7 +2012,7 @@ public partial class ProxyWindow : Window
             if (_isFullscreen)
                 ExitFullscreen();
             else
-                ToggleCapsuleMaximize(proportional: IsProportionalScaleModifierPressed());
+                ToggleCapsuleMaximize(proportional: !IsRemoteWindowResizeModifierPressed());
             return;
         }
 
@@ -2592,7 +2592,7 @@ public partial class ProxyWindow : Window
         {
             _isDraggingFromDetachedBar = false;
             (sender as UIElement)?.ReleaseMouseCapture();
-            ToggleCapsuleMaximize(proportional: IsProportionalScaleModifierPressed());
+            ToggleCapsuleMaximize(proportional: !IsRemoteWindowResizeModifierPressed());
             e.Handled = true;
             return;
         }

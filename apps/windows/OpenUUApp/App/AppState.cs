@@ -1025,9 +1025,11 @@ public sealed class AppState : ObservableBase, IDisposable
                     PushHostAppListToClient();
                     NotificationMonitor.Start();
                     CaptureManager.RequestAllKeyframes();
+                    InputInjector.SetRemoteClientActive(true);
                 }
                 else if (msg.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
                 {
+                    InputInjector.SetRemoteClientActive(false);
                     _clientRequestedAudioEnabled = true;
                     _clientRequestedMuteHost = null;
                     HostLinkBadge = "";

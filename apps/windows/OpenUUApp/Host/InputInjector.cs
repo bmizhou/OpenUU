@@ -23,7 +23,9 @@ public sealed class InputInjector : IDisposable
     private long _lastUipiWarnTickMs;
     private long _lastSecureDesktopWarnTickMs;
     private long _lastDesktopSyncTickMs;
-    private string _lastCursorKind = "";
+    private long _lastCursorPollMs;
+    private volatile bool _remoteClientActive;
+    private readonly HostCursorTracker _cursorTracker = new();
     private double _scrollRemX;
     private double _scrollRemY;
     private uint _lastScrollWinId;
@@ -41,8 +43,6 @@ public sealed class InputInjector : IDisposable
     public Action<uint>? OnNormalWindowInteracted { get; set; }
     public Action<uint>? OnBeforeCloseWindow { get; set; }
     public Action? OnRequestSas { get; set; }
-
-    private static readonly Lazy<Dictionary<IntPtr, string>> SystemCursorHandles = new(BuildCursorMap);
 
     public InputInjector()
     {
@@ -139,21 +139,70 @@ public sealed class InputInjector : IDisposable
         });
     }
 
+    public void SetRemoteClientActive(bool active)
+    {
+        _remoteClientActive = active;
+        if (active)
+        {
+            _cursorTracker.RequestReset();
+            if (!_disposed)
+            {
+                _queue.TryAdd(() =>
+                {
+                    if (_disposed || !_remoteClientActive) return;
+                    EnsureInputThreadSyncedToDesktop(forceNow: false);
+                    InspectAndEmitCursor();
+                });
+            }
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _remoteClientActive = false;
         try { _restoreCursorCts?.Cancel(); } catch { }
         _queue.CompleteAdding();
     }
 
     private void WorkerLoop()
     {
-        foreach (var work in _queue.GetConsumingEnumerable())
+        while (!_disposed && !_queue.IsCompleted)
         {
-            if (_disposed) break;
-            try { work(); }
-            catch { }
+            int timeoutMs = _remoteClientActive ? 50 : 250;
+            try
+            {
+                if (_queue.TryTake(out var work, timeoutMs))
+                {
+                    if (_disposed) break;
+                    try { work(); }
+                    catch { }
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (InvalidOperationException)
+            {
+                break;
+            }
+
+            if (_remoteClientActive && !_disposed)
+            {
+                long now = Environment.TickCount64;
+                if (now - _lastCursorPollMs >= 50)
+                {
+                    _lastCursorPollMs = now;
+                    try
+                    {
+                        EnsureInputThreadSyncedToDesktop(forceNow: false);
+                        InspectAndEmitCursor();
+                    }
+                    catch { }
+                }
+            }
         }
     }
 
@@ -237,11 +286,14 @@ public sealed class InputInjector : IDisposable
                 if (type == 0) // Hover move
                 {
                     long nowMs = Environment.TickCount64;
-                    if (nowMs - _lastHoverTickMs < 30) return;
+                    if (nowMs - _lastHoverTickMs < 8) return;
                     _lastHoverTickMs = nowMs;
 
-                    if (!isPopup && (!HoverCursorSync || SilentMode))
+                    if (!isPopup && !HoverCursorSync)
                         return;
+
+                    if (SilentMode)
+                        SaveHostCursorBeforeWarp();
 
                     SendMouseAbsolute(px, py, Win32Interop.MOUSEEVENTF_MOVE, 0);
                     InspectAndEmitCursor();
@@ -275,7 +327,8 @@ public sealed class InputInjector : IDisposable
                         : (button == 2 ? Win32Interop.MOUSEEVENTF_MIDDLEUP : Win32Interop.MOUSEEVENTF_LEFTUP);
                     SendMouseAbsolute(px, py, upFlag, 0);
                     InspectAndEmitCursor();
-                    ScheduleHostCursorRestore(65);
+                    if (!HoverCursorSync)
+                        ScheduleHostCursorRestore(65);
                 }
                 break;
             }
@@ -539,6 +592,15 @@ public sealed class InputInjector : IDisposable
 
     private static void ResizeTargetWindow(IntPtr hwnd, float logicalW, float logicalH, double dpiScale)
     {
+        // Safety guard: never force-resize fixed-size / non-resizable windows (no WS_THICKFRAME).
+        // Calling SetWindowPos on non-resizable windows bypasses WM_NCHITTEST and breaks fixed layouts/games.
+        uint style = Win32Interop.GetWindowLong(hwnd, Win32Interop.GWL_STYLE);
+        if ((style & Win32Interop.WS_THICKFRAME) == 0)
+        {
+            OpenUULogger.Shared.Debug("INPUT", $"Skipped resize_window for fixed-size hwnd=0x{hwnd.ToInt64():X} (no WS_THICKFRAME)");
+            return;
+        }
+
         if (!Win32Interop.GetWindowRect(hwnd, out var rawRect)) return;
         var visRect = Win32Interop.GetVisibleWindowBounds(hwnd);
 
@@ -901,41 +963,6 @@ public sealed class InputInjector : IDisposable
 
     private void InspectAndEmitCursor()
     {
-        try
-        {
-            var ci = new Win32Interop.CURSORINFO { cbSize = Marshal.SizeOf<Win32Interop.CURSORINFO>() };
-            if (!Win32Interop.GetCursorInfo(ref ci) || ci.hCursor == IntPtr.Zero)
-                return;
-
-            string kind = SystemCursorHandles.Value.TryGetValue(ci.hCursor, out var mapped) ? mapped : "arrow";
-            if (kind != _lastCursorKind)
-            {
-                _lastCursorKind = kind;
-                OnCursorKindChanged?.Invoke(kind);
-            }
-        }
-        catch
-        {
-        }
-    }
-
-    private static Dictionary<IntPtr, string> BuildCursorMap()
-    {
-        var map = new Dictionary<IntPtr, string>();
-        void Add(int id, string name)
-        {
-            IntPtr h = Win32Interop.LoadCursor(IntPtr.Zero, id);
-            if (h != IntPtr.Zero) map[h] = name;
-        }
-        Add(Win32Interop.IDC_ARROW, "arrow");
-        Add(Win32Interop.IDC_IBEAM, "ibeam");
-        Add(Win32Interop.IDC_HAND, "pointing_hand");
-        Add(Win32Interop.IDC_SIZEWE, "resize_lr");
-        Add(Win32Interop.IDC_SIZENS, "resize_ud");
-        Add(Win32Interop.IDC_SIZENWSE, "resize_lr");
-        Add(Win32Interop.IDC_SIZENESW, "resize_lr");
-        Add(Win32Interop.IDC_SIZEALL, "open_hand");
-        Add(Win32Interop.IDC_CROSS, "crosshair");
-        return map;
+        _cursorTracker.PollAndEmit(OnCursorKindChanged);
     }
 }
