@@ -260,7 +260,7 @@
             </Grid>
         </Border>
 
-        <!-- Bottom-Left Click-Through Live Video Debug HUD -->
+        <!-- Bottom-Left/Bottom-Right Auto-Dodging Click-Through Live Video Debug HUD -->
         <Border x:Name="DebugHudBox"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Left"
@@ -272,6 +272,9 @@
                 BorderThickness="1"
                 Visibility="Collapsed"
                 IsHitTestVisible="False">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="DebugHudTransform" />
+            </Border.RenderTransform>
             <TextBlock x:Name="DebugHudText"
                        Text="{DynamicResource L_proxy_waiting_stream}"
                        FontFamily="Consolas"

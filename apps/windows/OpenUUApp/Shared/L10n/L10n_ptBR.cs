@@ -309,6 +309,7 @@ internal static class L10nStrings_ptBR
         ["proxy.hud_scale_hd"] = "Retina HD",
         ["proxy.hud_line2"] = "{0}: {1}×{2} ({3:F2}x {4}) | Dec {5:F2}ms",
         ["proxy.hud_line3"] = "Lógico: {0}×{1} pt | Quadro: {2}KB({3})",
+        ["proxy.hud_line4"] = "Conexão: {0}",
         ["proxy.log_click"] = "Clique ({0:F0}, {1:F0}) win={2}",
         ["proxy.log_skip_file"] = "Arquivo grande demais ou inválido ignorado: {0}",
         ["proxy.log_sending_files"] = "Enviando {0} arquivo(s) para a janela remota...",

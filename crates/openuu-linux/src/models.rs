@@ -7,6 +7,7 @@ use crate::i18n::AppLanguage;
 pub const FULL_DESKTOP_BUNDLE_ID: &str = "__openuu_full_desktop__";
 pub const FULL_DESKTOP_WINDOW_ID: u32 = 0x7FFF_FF00;
 pub const LOCKED_ORIGINAL: u32 = 5;
+pub const LAN_UNLIMITED: u32 = 99;
 
 pub const VIDEO_CODEC_H264: u8 = 1;
 pub const VIDEO_CODEC_HEVC: u8 = 2;
@@ -42,7 +43,7 @@ impl StreamNetworkTier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientStreamQualityConfig {
-    pub mode: u32, // 0=Auto, 1=High, 2=Balanced, 3=Smooth, 4=Low, 5=Locked Original
+    pub mode: u32, // 0=Auto, 1=High, 2=Balanced, 3=Smooth, 4=Low, 5=Locked Original, 99=LAN Unlimited
     pub max_long_edge: u32,
     pub max_fps: u32,
     pub max_bitrate_kbps: u32,
@@ -73,7 +74,7 @@ impl ClientStreamQualityConfig {
                 max_bitrate_kbps: 8500,
                 ..Self::default()
             },
-            0..=4 => Self { mode, ..Self::default() },
+            0..=4 | LAN_UNLIMITED => Self { mode, ..Self::default() },
             _ => Self::default(),
         }
     }
@@ -734,6 +735,8 @@ pub struct LinuxPrefs {
     #[serde(default)]
     pub quality_mode: u32,
     #[serde(default)]
+    pub lan_unlimited_quality: bool,
+    #[serde(default)]
     pub update_channel: String,
 }
 
@@ -758,6 +761,7 @@ impl Default for LinuxPrefs {
             keyboard_mode: KeyboardInputMode::SmartIme,
             clipboard_sync: true,
             quality_mode: 0,
+            lan_unlimited_quality: false,
             update_channel: "stable".to_string(),
         }
     }

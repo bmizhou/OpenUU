@@ -82,6 +82,7 @@ final class AppState: ObservableObject {
         static let dynamicRes = "openuu.host.dynamicResolutionBoost"
         static let targetFPS = "openuu.host.targetFPS"
         static let defaultQuality = "openuu.client.defaultQualityMode"
+        static let lanUnlimitedQuality = "openuu.client.lanUnlimitedQualityEnabled"
         static let debugHUD = "openuu.client.showDebugHUD"
         static let invertRemoteScroll = "openuu.client.invertRemoteScroll"
         static let remoteAudioSync = "openuu.host.remoteAudioSync"
@@ -201,9 +202,24 @@ final class AppState: ObservableObject {
             syncHostDiagState()
         }
     }
+    @Published var lanUnlimitedQualityEnabled: Bool = UserDefaults.standard.object(forKey: PrefKey.lanUnlimitedQuality) as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(lanUnlimitedQualityEnabled, forKey: PrefKey.lanUnlimitedQuality)
+            if !lanUnlimitedQualityEnabled && defaultQualityMode == .lanUnlimited {
+                defaultQualityMode = .auto
+            }
+            for sess in sessions.values {
+                sess.setLanUnlimitedQualityEnabled(lanUnlimitedQualityEnabled)
+            }
+        }
+    }
     @Published var defaultQualityMode: StreamQualityMode = {
+        let lanUnlimitedAllowed = UserDefaults.standard.object(forKey: PrefKey.lanUnlimitedQuality) as? Bool ?? false
         if let saved = UserDefaults.standard.object(forKey: PrefKey.defaultQuality) as? Int,
            let mode = StreamQualityMode(rawValue: UInt32(max(0, saved))) {
+            if mode == .lanUnlimited && !lanUnlimitedAllowed {
+                return .auto
+            }
             return mode
         }
         return .auto
@@ -220,6 +236,7 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(showDebugHUD, forKey: PrefKey.debugHUD)
             for sess in sessions.values {
                 sess.showDebugHUD = showDebugHUD
+        sess.lanUnlimitedQualityEnabled = lanUnlimitedQualityEnabled
         sess.qualityMode = defaultQualityMode
             }
         }
@@ -1354,6 +1371,7 @@ final class AppState: ObservableObject {
             wanConfig: currentWanConfigModel()
         )
         sess.showDebugHUD = showDebugHUD
+        sess.lanUnlimitedQualityEnabled = lanUnlimitedQualityEnabled
         sess.qualityMode = defaultQualityMode
         sess.bridge.invertRemoteScroll = invertRemoteScroll
         sess.onStateMutated = { [weak self] in
@@ -2294,7 +2312,7 @@ final class AppState: ObservableObject {
         sess.applyStreamQuality(mode: mode, preferHEVC: preferHEVC)
         let modeLabel: String = switch mode {
         case .high: L10n.t("diag.preset_high_name")
-        case .locked: mode.shortLabel
+        case .locked, .lanUnlimited: mode.shortLabel
         case .smooth: L10n.t("diag.preset_smooth_name")
         case .balanced: L10n.t("diag.preset_balanced_name")
         case .auto, .low: L10n.t("diag.preset_auto_name")

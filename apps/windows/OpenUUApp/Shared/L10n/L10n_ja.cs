@@ -309,6 +309,7 @@ internal static class L10nStrings_ja
         ["proxy.hud_scale_hd"] = "Retina HD",
         ["proxy.hud_line2"] = "{0}: {1}×{2} ({3:F2}x {4}) | デコード {5:F2}ms",
         ["proxy.hud_line3"] = "論理: {0}×{1} pt | フレーム: {2}KB({3})",
+        ["proxy.hud_line4"] = "接続: {0}",
         ["proxy.log_click"] = "クリック ({0:F0}, {1:F0}) win={2}",
         ["proxy.log_skip_file"] = "サイズ超過または無効なファイルをスキップしました: {0}",
         ["proxy.log_sending_files"] = "リモートウィンドウへ {0} 個のファイルを送信中...",

@@ -354,6 +354,7 @@ let l10nStrings_de: [String: String] = [
     "proxy.hud_scale_retina": "Retina-Schärfe",
     "proxy.hud_line2": "%@: %d×%d (%.2fx %@) | Dek. %.2fms",
     "proxy.hud_line3": "Logisch: %d×%d pt | Frame: %dKB(%@)",
+    "proxy.hud_line4": "Verbindung: %@",
     "proxy.drop_default": "Loslassen, um Datei an Remote-Fenster zu senden",
     "proxy.drop_target_fallback": "Remote-Fenster",
     "proxy.drop_multi": "Loslassen, um %d Dateien an %@ zu senden",

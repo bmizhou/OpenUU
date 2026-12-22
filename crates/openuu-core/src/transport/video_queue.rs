@@ -139,6 +139,7 @@ impl DirectBacklog {
 #[derive(Default)]
 struct State {
     path: Option<LinkMode>,
+    unlimited_direct: bool,
     unsent: HashMap<u32, DirectBacklog>,
     pressure: RelayPressure,
     flight: Flight,
@@ -181,18 +182,23 @@ impl State {
     ) -> bool {
         let id = frame.window_id;
         let mut reset_stream = false;
+        let cap = if self.unlimited_direct && !managed_wan {
+            CAPACITY * 2
+        } else {
+            CAPACITY
+        };
         if frame.is_keyframe() {
             // Never evict another window's reference chain. Keep a few extra
             // slots for recovery when all regular slots belong to other windows.
             let before = self.frames.len();
             self.frames.retain(|p| p.frame.window_id != id);
-            if self.frames.len() >= CAPACITY + KEYFRAME_RESERVE {
+            if self.frames.len() >= cap + KEYFRAME_RESERVE {
                 return false;
             }
             reset_stream = self.need_keyframe.remove(&id) || before != self.frames.len();
             self.pending_hints.remove(&id);
         } else {
-            if self.need_keyframe.contains(&id) || self.frames.len() >= CAPACITY {
+            if self.need_keyframe.contains(&id) || self.frames.len() >= cap {
                 return false;
             }
             // A slow initial IDR alone is not evidence of a P-frame backlog.
@@ -314,7 +320,19 @@ impl Sender {
         let shared = Arc::clone(&self.shared);
         // Both Original modes probe for detail. The encoder owns the resolution
         // lock, so the transport still enforces pacing, bitrate and queue limits.
-        move |mode| shared.state.lock().unwrap().rate.select_quality(mode)
+        move |mode| {
+            let mut st = shared.state.lock().unwrap();
+            st.unlimited_direct = mode == 99;
+            st.rate.select_quality(mode);
+            if st.unlimited_direct && st.path == Some(LinkMode::WanDirect) {
+                st.unsent.clear();
+                st.flight = Flight::default();
+                for frame in &mut st.frames {
+                    frame.adaptive = false;
+                }
+                shared.progress.notify_one();
+            }
+        }
     }
 
     pub fn report_sink(&self) -> impl Fn(&pb::RelayDelivery) + Send + 'static {
@@ -364,9 +382,11 @@ impl Sender {
         if realtime && state.select(path) {
             self.shared.progress.notify_one();
         }
-        let adaptive = realtime && path.mode().is_some() && state.rate.active(now);
-        let back_off = realtime && !adaptive && state.pressure.observe(now, path.rtt());
-        if !state.push(frame, now, realtime, path.mode().is_some()) {
+        let unmanaged_direct = state.unlimited_direct && matches!(path, VideoPath::Direct { .. });
+        let managed_wan = path.mode().is_some() && !unmanaged_direct;
+        let adaptive = realtime && managed_wan && state.rate.active(now);
+        let back_off = realtime && managed_wan && !adaptive && state.pressure.observe(now, path.rtt());
+        if !state.push(frame, now, realtime, managed_wan) {
             if realtime {
                 state.lose_frame(frame.window_id);
                 self.shared.congestion.notify_one();
@@ -725,11 +745,11 @@ mod tests {
     fn locked_original_preserves_probing_until_the_user_switches_modes() {
         let (tx, _rx) = channel();
         let select = tx.quality_sink();
-        for mode in [5, 0, 1, 2, 5, 3, 4, 99] {
+        for mode in [5, 0, 1, 2, 5, 3, 4, 99, 98] {
             select(mode);
             assert_eq!(
                 tx.shared.state.lock().unwrap().rate.prefer_detail,
-                matches!(mode, 1 | 5)
+                matches!(mode, 1 | 5 | 99)
             );
         }
     }

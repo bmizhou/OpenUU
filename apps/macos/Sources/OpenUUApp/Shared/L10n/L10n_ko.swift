@@ -354,6 +354,7 @@ let l10nStrings_ko: [String: String] = [
     "proxy.hud_scale_retina": "Retina 선명",
     "proxy.hud_line2": "%@: %d×%d (%.2fx %@) | 디코드 %.2fms",
     "proxy.hud_line3": "논리: %d×%d pt | 프레임: %dKB(%@)",
+    "proxy.hud_line4": "연결: %@",
     "proxy.drop_default": "놓아서 원격 창으로 파일 전송",
     "proxy.drop_target_fallback": "원격 창",
     "proxy.drop_multi": "놓아서 %d개 파일을 %@(으)로 전송",

@@ -1464,8 +1464,8 @@ OPENUU_MEDIA_API int32_t openuu_wgc_helper_run(
             lastConsumedSeq = 0;
         }
 
-        // Pace SHM writes to at most ~60 FPS to avoid wasting CPU/memory bandwidth on 144Hz+ displays
-        if (lastWriteTick != 0 && now - lastWriteTick < 14) {
+        // Avoid busy-spinning while allowing up to 240 Hz displays under Unlimited mode
+        if (lastWriteTick != 0 && now - lastWriteTick < 4) {
             Sleep(1);
         }
 

@@ -1,13 +1,13 @@
 import SwiftUI
 
-enum StreamNetworkTier: String, Sendable {
+enum StreamNetworkTier: String, Codable, Equatable, Sendable {
     case lan
     case wanDirect = "wan_direct"
     case wanRelay = "wan_relay"
 }
 
 /// Keep the selected path with its quality tier, independently for each session.
-struct SessionLink: Sendable {
+struct SessionLink: Codable, Equatable, Sendable {
     let tier: StreamNetworkTier
     let transport: String?
     var rtt: UInt32 = 0

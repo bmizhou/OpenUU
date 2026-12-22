@@ -542,23 +542,52 @@ public sealed class InputInjector : IDisposable
         if (!Win32Interop.GetWindowRect(hwnd, out var rawRect)) return;
         var visRect = Win32Interop.GetVisibleWindowBounds(hwnd);
 
-        // Preserve DWM invisible shadow frame margin when calling SetWindowPos
-        int borderW = Math.Max(0, rawRect.Width - visRect.Width);
-        int borderH = Math.Max(0, rawRect.Height - visRect.Height);
+        // Preserve DWM invisible shadow frame margin when calling SetWindowPos, clamped to sane shadow
+        // bounds so headless / monitor-off DWM clipping can never inflate the requested window size.
+        int maxShadowBorder = Math.Max(24, (int)Math.Ceiling(32.0 * dpiScale));
+        int borderW = Math.Clamp(rawRect.Width - visRect.Width, 0, maxShadowBorder);
+        int borderH = Math.Clamp(rawRect.Height - visRect.Height, 0, maxShadowBorder);
+        int leftInset = Math.Clamp(visRect.Left - rawRect.Left, 0, maxShadowBorder);
+        int topInset = Math.Clamp(visRect.Top - rawRect.Top, 0, maxShadowBorder);
 
-        int targetVisW = Math.Max(160, (int)Math.Round(logicalW * dpiScale));
-        int targetVisH = Math.Max(120, (int)Math.Round(logicalH * dpiScale));
+        var workArea = Win32Interop.GetMonitorWorkArea(hwnd);
+        int maxVisW = Math.Max(160, workArea.Width);
+        int maxVisH = Math.Max(120, workArea.Height);
+
+        int targetVisW = Math.Clamp((int)Math.Round(logicalW * dpiScale), 160, maxVisW);
+        int targetVisH = Math.Clamp((int)Math.Round(logicalH * dpiScale), 120, maxVisH);
         if (Math.Abs(targetVisW - visRect.Width) < 4 && Math.Abs(targetVisH - visRect.Height) < 4)
             return;
+
+        // If growing would push the right/bottom edge outside the containing monitor work area
+        // (common when the Windows monitor is powered off and falls back to a small headless desktop),
+        // pull the window origin inside workArea first so Windows/DWM does not clamp and fight the resize.
+        int desiredVisLeft = visRect.Left;
+        int desiredVisTop = visRect.Top;
+        bool needsMove = false;
+        if (desiredVisLeft + targetVisW > workArea.Right)
+        {
+            desiredVisLeft = Math.Max(workArea.Left, workArea.Right - targetVisW);
+            needsMove = true;
+        }
+        if (desiredVisTop + targetVisH > workArea.Bottom)
+        {
+            desiredVisTop = Math.Max(workArea.Top, workArea.Bottom - targetVisH);
+            needsMove = true;
+        }
+
+        uint flags = Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_ASYNCWINDOWPOS;
+        if (!needsMove)
+            flags |= Win32Interop.SWP_NOMOVE;
 
         Win32Interop.SetWindowPos(
             hwnd,
             IntPtr.Zero,
-            0,
-            0,
+            desiredVisLeft - leftInset,
+            desiredVisTop - topInset,
             targetVisW + borderW,
             targetVisH + borderH,
-            Win32Interop.SWP_NOMOVE | Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_ASYNCWINDOWPOS
+            flags
         );
     }
 

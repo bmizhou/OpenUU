@@ -361,6 +361,8 @@ impl RelayRate {
     }
 
     pub(super) fn select_quality(&mut self, mode: u32) {
+        // Mode 99 (LAN Unlimited) is LAN-only; on WAN/Relay treat it as High/Original (1).
+        let mode = if mode == 99 { 1 } else { mode };
         if self.original() != (mode == 1) {
             if matches!(self.original_ramp, OriginalRamp::Streaming(_)) {
                 self.tier = START;

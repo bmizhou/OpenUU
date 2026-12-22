@@ -31,6 +31,7 @@ public sealed class UserPrefsModel
     public bool DynamicRes { get; set; } = true;
     public int TargetFps { get; set; } = 45;
     public uint DefaultQualityMode { get; set; } = 0;
+    public bool LanUnlimitedQuality { get; set; } = false;
     public bool DebugHud { get; set; } = false;
     public bool MapCtrlToMacCommand { get; set; } = true;
     public bool InvertRemoteScroll { get; set; } = false;
@@ -253,6 +254,28 @@ public sealed class AppState : ObservableBase, IDisposable
         }
     }
 
+    private bool _lanUnlimitedQualityEnabled;
+    public bool LanUnlimitedQualityEnabled
+    {
+        get => _lanUnlimitedQualityEnabled;
+        set
+        {
+            if (SetField(ref _lanUnlimitedQualityEnabled, value))
+            {
+                _prefs.LanUnlimitedQuality = value;
+                if (!value && _defaultQualityMode == StreamQualityModes.LanUnlimited)
+                {
+                    _defaultQualityMode = 0;
+                    _prefs.DefaultQualityMode = 0;
+                    OnPropertyChanged(nameof(DefaultQualityMode));
+                }
+                SavePrefs();
+                foreach (var sess in _sessions.Values)
+                    sess.SetLanUnlimitedQualityEnabled(value);
+            }
+        }
+    }
+
     private uint _defaultQualityMode = 0;
     public uint DefaultQualityMode
     {
@@ -260,6 +283,8 @@ public sealed class AppState : ObservableBase, IDisposable
         set
         {
             uint clamped = StreamQualityModes.Normalize(value);
+            if (clamped == StreamQualityModes.LanUnlimited && !_lanUnlimitedQualityEnabled)
+                clamped = 0;
             if (SetField(ref _defaultQualityMode, clamped))
             {
                 _prefs.DefaultQualityMode = clamped;
@@ -896,7 +921,10 @@ public sealed class AppState : ObservableBase, IDisposable
         _muteHostAudioDuringRemote = _prefs.MuteHostAudio;
         _dynamicResolutionBoost = _prefs.DynamicRes;
         _targetFps = _prefs.TargetFps is 30 or 45 or 60 ? _prefs.TargetFps : 45;
+        _lanUnlimitedQualityEnabled = _prefs.LanUnlimitedQuality;
         _defaultQualityMode = StreamQualityModes.Normalize(_prefs.DefaultQualityMode);
+        if (_defaultQualityMode == StreamQualityModes.LanUnlimited && !_lanUnlimitedQualityEnabled)
+            _defaultQualityMode = 0;
         _showDebugHud = _prefs.DebugHud;
         _mapCtrlToMacCommand = _prefs.MapCtrlToMacCommand;
         _invertRemoteScroll = _prefs.InvertRemoteScroll;
@@ -1529,6 +1557,7 @@ public sealed class AppState : ObservableBase, IDisposable
             MapCtrlToMacCommandPref = _mapCtrlToMacCommand,
             InvertRemoteScroll = _invertRemoteScroll
         };
+        sess.SetLanUnlimitedQualityEnabled(_lanUnlimitedQualityEnabled);
         sess.ApplyStreamQuality(_defaultQualityMode);
 
         sess.OnStateMutated = () =>
@@ -3003,6 +3032,7 @@ public sealed class AppState : ObservableBase, IDisposable
         {
             1 => L10n.T("diag.preset_high_name"),
             StreamQualityModes.Locked => L10n.T("quality.locked"),
+            StreamQualityModes.LanUnlimited => L10n.T("quality.lan_unlimited"),
             3 => L10n.T("diag.preset_smooth_name"),
             2 => L10n.T("diag.preset_balanced_name"),
             _ => L10n.T("diag.preset_auto_name")

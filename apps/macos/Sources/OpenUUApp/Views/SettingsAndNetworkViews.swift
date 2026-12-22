@@ -231,7 +231,7 @@ struct GeneralSettingsView: View {
                                 .frame(width: 128, alignment: .leading)
                             VStack(alignment: .leading, spacing: 4) {
                                 Picker("", selection: $state.defaultQualityMode) {
-                                    ForEach(StreamQualityMode.allCases) { mode in
+                                    ForEach(StreamQualityMode.visibleCases(includeLanUnlimited: state.lanUnlimitedQualityEnabled)) { mode in
                                         Text(mode.shortLabel).tag(mode)
                                     }
                                 }
@@ -289,6 +289,14 @@ struct GeneralSettingsView: View {
 
                         Toggle(L10n.t("settings.dyn_res"), isOn: $state.dynamicResolutionBoost)
                             .toggleStyle(.checkbox)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle(L10n.t("settings.lan_unlimited_quality"), isOn: $state.lanUnlimitedQualityEnabled)
+                                .toggleStyle(.checkbox)
+                            Text(L10n.t("settings.lan_unlimited_quality_hint"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 20)
+                        }
                         Toggle(L10n.t("settings.debug_hud"), isOn: $state.showDebugHUD)
                             .toggleStyle(.checkbox)
                     }

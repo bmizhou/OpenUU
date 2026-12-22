@@ -309,6 +309,7 @@ internal static class L10nStrings_ko
         ["proxy.hud_scale_hd"] = "Retina HD",
         ["proxy.hud_line2"] = "{0}: {1}×{2} ({3:F2}x {4}) | 디코드 {5:F2}ms",
         ["proxy.hud_line3"] = "논리: {0}×{1} pt | 프레임: {2}KB({3})",
+        ["proxy.hud_line4"] = "연결: {0}",
         ["proxy.log_click"] = "클릭 ({0:F0}, {1:F0}) win={2}",
         ["proxy.log_skip_file"] = "용량 초과 또는 잘못된 파일 건너뜀: {0}",
         ["proxy.log_sending_files"] = "원격 창으로 파일 {0}개 전송 중...",

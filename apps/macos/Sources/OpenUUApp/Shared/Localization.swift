@@ -1027,12 +1027,28 @@ enum L10n {
         "quality.balanced": Entry(zhHans: "均衡", zhHant: "均衡", en: "Balanced"),
         "quality.smooth": Entry(zhHans: "流畅", zhHant: "流暢", en: "Smooth"),
         "quality.low": Entry(zhHans: "极速", zhHant: "極速", en: "Fast"),
+        "quality.lan_unlimited": Entry(zhHans: "无限制", zhHant: "無限制", en: "Unlimited"),
         "quality.auto.detail": Entry(zhHans: "智能降画质提速（随网络延迟自动调节）", zhHant: "智慧降畫質提速（隨網路延遲自動調節）", en: "Adaptive quality based on network latency"),
         "quality.high.detail": Entry(zhHans: "高清锐利（最高 2560P · 60帧）", zhHant: "高清銳利（最高 2560P · 60fps）", en: "Crisp HD (up to 2560P · 60 FPS)"),
         "quality.locked.detail": Entry(zhHans: "固定原画分辨率（长边最高 2560 像素），弱网时优先降帧", zhHant: "固定原畫解析度（長邊最高 2560 像素），網路不穩時優先降低影格率", en: "Keeps resolution fixed up to 2560 px on the long edge. Slower connections reduce the frame rate."),
         "quality.balanced.detail": Entry(zhHans: "清晰均衡（1080P · 45帧）", zhHant: "清晰均衡（1080P · 45fps）", en: "Balanced clarity (1080P · 45 FPS)"),
         "quality.smooth.detail": Entry(zhHans: "降画质省流（720P · 30帧）", zhHant: "降畫質省流（720P · 30fps）", en: "Data saver (720P · 30 FPS)"),
         "quality.low.detail": Entry(zhHans: "弱网超低码率（540P · 24帧）", zhHant: "弱網超低位元率（540P · 24fps）", en: "Ultra-low bitrate (540P · 24 FPS)"),
+        "quality.lan_unlimited.detail": Entry(
+            zhHans: "直连/P2P 专享：1:1 原生分辨率 · 满刷无上限 · 无视动态分辨率（高带宽高负载）",
+            zhHant: "直連/P2P 專享：1:1 原生解析度 · 滿刷無上限 · 無視動態解析度（高頻寬高負載）",
+            en: "Direct/P2P only: native 1:1 resolution, uncapped display refresh rate & bitrate, ignores dynamic resolution"
+        ),
+        "settings.lan_unlimited_quality": Entry(
+            zhHans: "在画质菜单中显示「无限制」档位（仅直连/P2P，高带宽/高功耗）",
+            zhHant: "在畫質選單中顯示「無限制」檔位（僅直連/P2P，高頻寬/高功耗）",
+            en: "Show Unlimited option in Quality menu (Direct/P2P only, high bandwidth & power)"
+        ),
+        "settings.lan_unlimited_quality_hint": Entry(
+            zhHans: "仅局域网或 P2P 直连（不走中继）生效：开启后可选择「无限制」画质，完全无视动态分辨率，1:1 原生像素满刷高强度直传。",
+            zhHant: "僅區域網路或 P2P 直連（不走中繼）生效：開啟後可選擇「無限制」畫質，完全無視動態解析度，以 1:1 原生像素滿刷高強度直傳。",
+            en: "Direct LAN/P2P connections only (not relay): ignores dynamic resolution and streams native 1:1 pixels at full display refresh rate and high bitrate."
+        ),
         "settings.max_fps": Entry(zhHans: "最高帧率档位:", zhHant: "最高幀率檔位:", en: "Max Frame Rate:"),
         "settings.fps_30": Entry(zhHans: "30 FPS (省流最稳)", zhHant: "30 FPS (省流最穩)", en: "30 FPS (Stable)"),
         "settings.fps_45": Entry(zhHans: "45 FPS (均衡推荐)", zhHant: "45 FPS (均衡推薦)", en: "45 FPS (Balanced)"),
@@ -1398,6 +1414,7 @@ enum L10n {
         "proxy.hud_scale_retina": Entry(zhHans: "Retina超清", zhHant: "Retina 超清", en: "Retina Sharp"),
         "proxy.hud_line2": Entry(zhHans: "%@: %d×%d (%.2fx %@) | 解码 %.2fms", zhHant: "%@: %d×%d (%.2fx %@) | 解碼 %.2fms", en: "%@: %d×%d (%.2fx %@) | Dec %.2fms"),
         "proxy.hud_line3": Entry(zhHans: "逻辑: %d×%d pt | 帧: %dKB(%@)", zhHant: "邏輯: %d×%d pt | 幀: %dKB(%@)", en: "Logical: %d×%d pt | Frame: %dKB(%@)"),
+        "proxy.hud_line4": Entry(zhHans: "连接: %@", zhHant: "連線: %@", en: "Link: %@"),
         "proxy.drop_default": Entry(zhHans: "松手发送文件到远端窗口", zhHant: "放開即可傳送檔案到遠端視窗", en: "Drop to send file to remote window"),
         "proxy.drop_target_fallback": Entry(zhHans: "远端窗口", zhHant: "遠端視窗", en: "remote window"),
         "proxy.drop_multi": Entry(zhHans: "松手发送 %d 个文件到%@", zhHant: "放開即可傳送 %d 個檔案到%@", en: "Drop to send %d files to %@"),

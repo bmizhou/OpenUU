@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -65,6 +66,9 @@ public partial class ProxyWindow : Window
     private const string DetachedBarRegPath = @"Software\OpenUU";
     private const string DetachedBarRegValue = "ProxyTitlebarDetached";
     private const string PinnedBarRegValue = "ProxyTitlebarPinned";
+    private const double DetachedBarHeight = 30.0;
+    private const double DetachedBarGap = 6.0;
+    private const double DetachedBarTopReserve = DetachedBarHeight + DetachedBarGap + 4.0;
     private bool _isTitlebarDetached;
     private bool _isTitlebarPinned;
     private Window? _detachedBarWindow;
@@ -88,7 +92,8 @@ public partial class ProxyWindow : Window
     private readonly record struct CapsuleMaximizeSnapshot(
         Rect RestoreBounds,
         double? RestoreProportionalScale,
-        bool WasProportional
+        bool WasProportional,
+        Rect MaximizedBounds
     );
 
     private bool _isDraggingCapsuleMove;
@@ -107,6 +112,8 @@ public partial class ProxyWindow : Window
     private double _detachedDragStartTop;
 
     private bool _isDebugHudEnabled;
+    private bool _isDebugHudOnRight;
+    private string _linkBadge = "";
     private bool _isAudioMuted;
     private uint _qualityMode;
     private string _remoteHostOs = "";
@@ -229,6 +236,14 @@ public partial class ProxyWindow : Window
         {
             if (!IsFloatingPopover)
             {
+                if (!_isApplyingProgrammaticSize && _capsuleMaximizeSnapshot is { } snap)
+                {
+                    if (Math.Abs(Left - snap.MaximizedBounds.Left) > 4.0 ||
+                        Math.Abs(Top - snap.MaximizedBounds.Top) > 4.0)
+                    {
+                        _capsuleMaximizeSnapshot = null;
+                    }
+                }
                 RepositionDetachedBar();
                 OnWindowMovedByUser?.Invoke();
             }
@@ -396,6 +411,8 @@ public partial class ProxyWindow : Window
             case WM_MOVING:
                 if (!_isUserBorderResizing)
                     _sizeMoveDidResize = false;
+                if (!_isApplyingProgrammaticSize && !_isDraggingCapsuleMove && !_isDraggingFromDetachedBar)
+                    _capsuleMaximizeSnapshot = null;
                 break;
 
             case WM_EXITSIZEMOVE:
@@ -580,8 +597,8 @@ public partial class ProxyWindow : Window
         SyncDetachedBarContent();
         if (!IsFloatingPopover)
             WindowTaskbarInfo.Description = string.IsNullOrWhiteSpace(_lastBadgeText) ? Title : L10n.F("proxy.unread_desc", Title, _lastBadgeText);
-        if (_isDebugHudEnabled && !IsFloatingPopover && _lastTelemetry != null)
-            UpdateHudDisplay(_lastTelemetry, IsTelemetryIdle(_lastTelemetry));
+        if (_isDebugHudEnabled && !IsFloatingPopover)
+            RefreshDebugHudContent();
     }
 
     public void UpdateWindowTitle(string title)
@@ -746,8 +763,9 @@ public partial class ProxyWindow : Window
             {
                 var work = isInitialAutoSize ? SystemParameters.WorkArea : GetCurrentMonitorWorkAreaDip();
                 bool isCapsuleMaximized = !isInitialAutoSize && _capsuleMaximizeSnapshot.HasValue;
-                double maxW = isCapsuleMaximized ? work.Width : Math.Max(320, work.Width - 12);
-                double maxH = isCapsuleMaximized ? work.Height : Math.Max(240, work.Height - 12);
+                var effectiveWork = isCapsuleMaximized ? GetEffectiveMaximizeWorkArea(work) : work;
+                double maxW = isCapsuleMaximized ? effectiveWork.Width : Math.Max(320, work.Width - 12);
+                double maxH = isCapsuleMaximized ? effectiveWork.Height : Math.Max(240, work.Height - 12);
                 double activeScale = (!IsFloatingPopover && !isInitialAutoSize && _proportionalScaleFactor is double userScale)
                     ? userScale
                     : 1.0;
@@ -761,11 +779,15 @@ public partial class ProxyWindow : Window
                 }
                 double? nextLeft = isInitialAutoSize
                     ? Math.Clamp(Left, work.Left + 12, Math.Max(work.Left + 12, work.Right - targetW - 12))
-                    : (isCapsuleMaximized ? (double?)Math.Round(work.Left + (work.Width - targetW) / 2.0) : null);
+                    : (isCapsuleMaximized ? (double?)Math.Round(effectiveWork.Left + (effectiveWork.Width - targetW) / 2.0) : null);
                 double? nextTop = isInitialAutoSize
                     ? Math.Clamp(Top, work.Top + 12, Math.Max(work.Top + 12, work.Bottom - targetH - 12))
-                    : (isCapsuleMaximized ? (double?)Math.Round(work.Top + (work.Height - targetH) / 2.0) : null);
+                    : (isCapsuleMaximized ? (double?)Math.Round(effectiveWork.Top + (effectiveWork.Height - targetH) / 2.0) : null);
                 ApplyProgrammaticBounds(targetW, targetH, nextLeft, nextTop);
+                if (isCapsuleMaximized && _capsuleMaximizeSnapshot is { } maxSnap)
+                {
+                    _capsuleMaximizeSnapshot = maxSnap with { MaximizedBounds = new Rect(Left, Top, targetW, targetH) };
+                }
             }
 
             if (!IsVisible)
@@ -918,8 +940,9 @@ public partial class ProxyWindow : Window
                         return;
 
                     var work = GetCurrentMonitorWorkAreaDip();
-                    double maxW = centerInWorkArea ? work.Width : Math.Max(320.0, work.Width - 24.0);
-                    double maxH = centerInWorkArea ? work.Height : Math.Max(240.0, work.Height - 24.0);
+                    var effectiveWork = centerInWorkArea ? GetEffectiveMaximizeWorkArea(work) : work;
+                    double maxW = centerInWorkArea ? effectiveWork.Width : Math.Max(320.0, work.Width - 24.0);
+                    double maxH = centerInWorkArea ? effectiveWork.Height : Math.Max(240.0, work.Height - 24.0);
                     double fittedW = Math.Min(ActualWidth, maxW);
                     double fittedH = Math.Round(fittedW / remoteAspect);
                     if (fittedH > maxH)
@@ -929,9 +952,13 @@ public partial class ProxyWindow : Window
                     }
                     if (centerInWorkArea)
                     {
-                        double cx = Math.Round(work.Left + (work.Width - fittedW) / 2.0);
-                        double cy = Math.Round(work.Top + (work.Height - fittedH) / 2.0);
+                        double cx = Math.Round(effectiveWork.Left + (effectiveWork.Width - fittedW) / 2.0);
+                        double cy = Math.Round(effectiveWork.Top + (effectiveWork.Height - fittedH) / 2.0);
                         ApplyProgrammaticBounds(fittedW, fittedH, cx, cy);
+                        if (_capsuleMaximizeSnapshot is { } maxSnap)
+                        {
+                            _capsuleMaximizeSnapshot = maxSnap with { MaximizedBounds = new Rect(Left, Top, fittedW, fittedH) };
+                        }
                     }
                     else
                     {
@@ -961,18 +988,29 @@ public partial class ProxyWindow : Window
         InteractiveSurface.Cursor = _remoteCursor;
     }
 
+    public void SetLinkBadge(string? badge)
+    {
+        string normalized = badge?.Trim() ?? "";
+        if (string.Equals(_linkBadge, normalized, StringComparison.Ordinal))
+            return;
+        _linkBadge = normalized;
+        if (_isDebugHudEnabled && !IsFloatingPopover)
+            RefreshDebugHudContent();
+    }
+
     public void SetDebugHudVisible(bool visible)
     {
         _isDebugHudEnabled = visible;
         bool shouldShow = visible && !IsFloatingPopover;
+        if (shouldShow)
+            SnapDebugHudToCorner(onRight: false);
         DebugHudBox.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
         _hudIdleTimer?.Stop();
         _hudIdleTimer = null;
 
         if (shouldShow)
         {
-            if (_lastTelemetry != null)
-                UpdateHudDisplay(_lastTelemetry, IsTelemetryIdle(_lastTelemetry));
+            RefreshDebugHudContent();
 
             _hudIdleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _hudIdleTimer.Tick += (_, _) =>
@@ -982,6 +1020,84 @@ public partial class ProxyWindow : Window
             };
             _hudIdleTimer.Start();
         }
+    }
+
+    private void RefreshDebugHudContent()
+    {
+        if (_lastTelemetry != null)
+        {
+            UpdateHudDisplay(_lastTelemetry, IsTelemetryIdle(_lastTelemetry));
+        }
+        else
+        {
+            string linkText = string.IsNullOrWhiteSpace(_linkBadge) ? "--" : _linkBadge;
+            DebugHudText.Text = $"{L10n.T("proxy.waiting_stream")}\n{L10n.F("proxy.hud_line4", linkText)}";
+        }
+    }
+
+    private void SnapDebugHudToCorner(bool onRight)
+    {
+        _isDebugHudOnRight = onRight;
+        DebugHudTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        DebugHudTransform.X = 0;
+        DebugHudBox.HorizontalAlignment = onRight
+            ? System.Windows.HorizontalAlignment.Right
+            : System.Windows.HorizontalAlignment.Left;
+        DebugHudBox.Margin = onRight
+            ? new Thickness(0, 0, 10, 10)
+            : new Thickness(10, 0, 0, 10);
+    }
+
+    private void UpdateDebugHudDodge(System.Windows.Point localPt)
+    {
+        if (!_isDebugHudEnabled || IsFloatingPopover || DebugHudBox.Visibility != Visibility.Visible)
+            return;
+
+        double surfW = InteractiveSurface.ActualWidth;
+        double surfH = InteractiveSurface.ActualHeight;
+        double hudW = DebugHudBox.ActualWidth;
+        double hudH = DebugHudBox.ActualHeight;
+        if (surfW <= 0 || surfH <= 0 || hudW <= 0 || hudH <= 0)
+            return;
+
+        const double margin = 10.0;
+        const double pad = 6.0;
+        double y = Math.Max(0.0, surfH - margin - hudH);
+        double leftX = margin;
+        double rightX = Math.Max(margin, surfW - margin - hudW);
+
+        var leftRect = new Rect(leftX - pad, y - pad, hudW + pad * 2, hudH + pad * 2);
+        var rightRect = new Rect(rightX - pad, y - pad, hudW + pad * 2, hudH + pad * 2);
+
+        bool targetOnRight;
+        if (!_isDebugHudOnRight)
+        {
+            if (!leftRect.Contains(localPt) || rightRect.Contains(localPt))
+                return;
+            targetOnRight = true;
+        }
+        else
+        {
+            if (!rightRect.Contains(localPt) || leftRect.Contains(localPt))
+                return;
+            targetOnRight = false;
+        }
+
+        double fromX = _isDebugHudOnRight ? rightX : leftX;
+        double toX = targetOnRight ? rightX : leftX;
+        _isDebugHudOnRight = targetOnRight;
+        DebugHudBox.HorizontalAlignment = targetOnRight
+            ? System.Windows.HorizontalAlignment.Right
+            : System.Windows.HorizontalAlignment.Left;
+        DebugHudBox.Margin = targetOnRight
+            ? new Thickness(0, 0, margin, margin)
+            : new Thickness(margin, 0, 0, margin);
+
+        var anim = new DoubleAnimation(fromX - toX, 0.0, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        DebugHudTransform.BeginAnimation(TranslateTransform.XProperty, anim);
     }
 
     private static bool IsTelemetryIdle(VideoStreamTelemetry s)
@@ -996,11 +1112,13 @@ public partial class ProxyWindow : Window
         int kb = Math.Max(1, s.LastFrameBytes / 1024);
         string kind = s.IsLastKeyframe ? "IDR" : "P";
         string codecLabel = s.IsHardwareDecode ? $"{s.CodecName}·HW" : s.CodecName;
+        string linkText = string.IsNullOrWhiteSpace(_linkBadge) ? "--" : _linkBadge;
 
         DebugHudText.Text =
             $"● {fpsText} | {brText} | {gapText}\n" +
             L10n.F("proxy.hud_line2", codecLabel, s.EncodedWidth, s.EncodedHeight, s.ScaleRatio, scaleMode, s.AvgDecodeMs) + "\n" +
-            L10n.F("proxy.hud_line3", s.LogicalWidth, s.LogicalHeight, kb, kind);
+            L10n.F("proxy.hud_line3", s.LogicalWidth, s.LogicalHeight, kb, kind) + "\n" +
+            L10n.F("proxy.hud_line4", linkText);
     }
 
     // ========================================================================
@@ -1067,6 +1185,7 @@ public partial class ProxyWindow : Window
 
         var local = e.GetPosition(InteractiveSurface);
         _lastMouseLocalPt = local;
+        UpdateDebugHudDodge(local);
 
         // Self-heal if Win32 ever swallowed a WM_LBUTTONUP so phantom leftMouseDragged events never stream to Host
         if (_isLeftMouseDown && e.LeftButton != MouseButtonState.Pressed && !_didStartLocalDragOut)
@@ -1167,6 +1286,7 @@ public partial class ProxyWindow : Window
         InteractiveSurface.Focus();
         var local = e.GetPosition(InteractiveSurface);
         _lastMouseLocalPt = local;
+        UpdateDebugHudDodge(local);
         UpdateImeCandidatePosition(local);
 
         if (_currentWindowId == 0) return;
@@ -1597,34 +1717,38 @@ public partial class ProxyWindow : Window
 
         double curW = ActualWidth > 10 ? ActualWidth : Width;
         double curH = ActualHeight > 10 ? ActualHeight : Height;
+        var restoreBounds = new Rect(Left, Top, curW, curH);
+        double? restoreScale = _proportionalScaleFactor;
+        var effectiveWork = GetEffectiveMaximizeWorkArea(work);
         bool isFullDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
         bool useProportionalFit = proportional || isFullDesktop;
-        _capsuleMaximizeSnapshot = new CapsuleMaximizeSnapshot(
-            new Rect(Left, Top, curW, curH),
-            _proportionalScaleFactor,
-            useProportionalFit
-        );
 
         double targetX, targetY, targetW, targetH;
         if (useProportionalFit && RemoteLogicalSize.Width > 10 && RemoteLogicalSize.Height > 10)
         {
-            double scale = Math.Min(work.Width / RemoteLogicalSize.Width, work.Height / RemoteLogicalSize.Height);
+            double scale = Math.Min(effectiveWork.Width / RemoteLogicalSize.Width, effectiveWork.Height / RemoteLogicalSize.Height);
             targetW = Math.Max(160.0, Math.Floor(RemoteLogicalSize.Width * scale));
             targetH = Math.Max(100.0, Math.Floor(RemoteLogicalSize.Height * scale));
-            targetX = Math.Round(work.Left + (work.Width - targetW) / 2.0);
-            targetY = Math.Round(work.Top + (work.Height - targetH) / 2.0);
+            targetX = Math.Round(effectiveWork.Left + (effectiveWork.Width - targetW) / 2.0);
+            targetY = Math.Round(effectiveWork.Top + (effectiveWork.Height - targetH) / 2.0);
             _proportionalScaleFactor = Math.Abs(scale - 1.0) <= 0.015 ? null : scale;
         }
         else
         {
-            targetX = work.Left;
-            targetY = work.Top;
-            targetW = work.Width;
-            targetH = work.Height;
+            targetX = effectiveWork.Left;
+            targetY = effectiveWork.Top;
+            targetW = effectiveWork.Width;
+            targetH = effectiveWork.Height;
             _proportionalScaleFactor = null;
         }
 
         ApplyProgrammaticBounds(targetW, targetH, targetX, targetY);
+        _capsuleMaximizeSnapshot = new CapsuleMaximizeSnapshot(
+            restoreBounds,
+            restoreScale,
+            useProportionalFit,
+            new Rect(Left, Top, targetW, targetH)
+        );
 
         if (!useProportionalFit && !isFullDesktop)
         {
@@ -2374,7 +2498,7 @@ public partial class ProxyWindow : Window
         {
             string qLabel = QualityModeShortLabel(_qualityMode);
             _detachedQualityBtn.Content = $"{qLabel} ▾";
-            _detachedQualityBtn.Foreground = _qualityMode is 1 or StreamQualityModes.Locked
+            _detachedQualityBtn.Foreground = _qualityMode is 1 or StreamQualityModes.Locked or StreamQualityModes.LanUnlimited
                 ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(96, 165, 250))
                 : new SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240));
             _detachedQualityBtn.ToolTip = L10n.F("proxy.quality_btn_tip", qLabel, QualityModeDetailLabel(_qualityMode));
@@ -2396,6 +2520,14 @@ public partial class ProxyWindow : Window
         }
     }
 
+    private Rect GetEffectiveMaximizeWorkArea(Rect work)
+    {
+        if (!_isTitlebarDetached || IsFloatingPopover)
+            return work;
+        double availH = Math.Max(120.0, work.Height - DetachedBarTopReserve);
+        return new Rect(work.Left, work.Top + DetachedBarTopReserve, work.Width, availH);
+    }
+
     private void RepositionDetachedBar()
     {
         if (!_isTitlebarDetached || IsFloatingPopover || _detachedBarWindow == null || WindowState == WindowState.Minimized)
@@ -2404,8 +2536,8 @@ public partial class ProxyWindow : Window
         double winW = ActualWidth > 10 ? ActualWidth : Width;
         double winH = ActualHeight > 10 ? ActualHeight : Height;
         double barW = Math.Clamp(winW * 0.65, 428.0, 580.0);
-        const double barH = 30.0;
-        const double gap = 6.0;
+        const double barH = DetachedBarHeight;
+        const double gap = DetachedBarGap;
 
         var work = GetCurrentMonitorWorkAreaDip();
         bool isMax = WindowState == WindowState.Maximized;
@@ -2544,6 +2676,8 @@ public partial class ProxyWindow : Window
         SyncDetachedBarContent();
     }
 
+    private bool _lanUnlimitedAvailable;
+
     private static string QualityModeShortLabel(uint mode) => mode switch
     {
         1 => L10n.T("quality.high"),
@@ -2551,6 +2685,7 @@ public partial class ProxyWindow : Window
         2 => L10n.T("quality.balanced"),
         3 => L10n.T("quality.smooth"),
         4 => L10n.T("quality.low"),
+        StreamQualityModes.LanUnlimited => L10n.T("quality.lan_unlimited"),
         _ => L10n.T("quality.auto")
     };
 
@@ -2561,6 +2696,7 @@ public partial class ProxyWindow : Window
         2 => L10n.T("quality.balanced.detail"),
         3 => L10n.T("quality.smooth.detail"),
         4 => L10n.T("quality.low.detail"),
+        StreamQualityModes.LanUnlimited => L10n.T("quality.lan_unlimited.detail"),
         _ => L10n.T("quality.auto.detail")
     };
 
@@ -2568,7 +2704,7 @@ public partial class ProxyWindow : Window
     {
         string qLabel = QualityModeShortLabel(_qualityMode);
         QualityBtn.Content = $"{qLabel} ▾";
-        QualityBtn.Foreground = _qualityMode is 1 or StreamQualityModes.Locked
+        QualityBtn.Foreground = _qualityMode is 1 or StreamQualityModes.Locked or StreamQualityModes.LanUnlimited
             ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(96, 165, 250))
             : new SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240));
         QualityBtn.ToolTip = L10n.F("proxy.quality_btn_tip", qLabel, QualityModeDetailLabel(_qualityMode));
@@ -2579,6 +2715,11 @@ public partial class ProxyWindow : Window
         _qualityMode = StreamQualityModes.Normalize(mode);
         UpdateQualityButtonVisuals();
         SyncDetachedBarContent();
+    }
+
+    public void SetLanUnlimitedAvailable(bool available)
+    {
+        _lanUnlimitedAvailable = available;
     }
 
     private void QualityBtn_Click(object sender, RoutedEventArgs e)
@@ -2593,7 +2734,10 @@ public partial class ProxyWindow : Window
             StaysOpen = false
         };
 
-        foreach (uint modeVal in new uint[] { 0, 1, StreamQualityModes.Locked, 2, 3, 4 })
+        var modes = _lanUnlimitedAvailable
+            ? new uint[] { 0, 1, StreamQualityModes.Locked, 2, 3, 4, StreamQualityModes.LanUnlimited }
+            : new uint[] { 0, 1, StreamQualityModes.Locked, 2, 3, 4 };
+        foreach (uint modeVal in modes)
         {
             var item = new WpfMenuItem
             {

@@ -309,6 +309,7 @@ internal static class L10nStrings_ru
         ["proxy.hud_scale_hd"] = "Retina HD",
         ["proxy.hud_line2"] = "{0}: {1}×{2} ({3:F2}x {4}) | Дек. {5:F2} мс",
         ["proxy.hud_line3"] = "Логич.: {0}×{1} pt | Кадр: {2} КБ({3})",
+        ["proxy.hud_line4"] = "Канал: {0}",
         ["proxy.log_click"] = "Клик ({0:F0}, {1:F0}) win={2}",
         ["proxy.log_skip_file"] = "Пропущен слишком большой или неверный файл: {0}",
         ["proxy.log_sending_files"] = "Отправка файлов ({0}) в удалённое окно...",

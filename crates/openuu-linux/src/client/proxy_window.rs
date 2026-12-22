@@ -596,7 +596,7 @@ impl SessionWindowController {
         telemetry_label.add_css_class("dim-label");
 
         // Display order is independent of the wire IDs saved in preferences.
-        let quality_choices = [
+        let mut quality_choices: Vec<(u32, &str)> = vec![
             (0, tr("画质: 自动", "Quality: Auto")),
             (1, tr("画质: 原画", "Quality: High")),
             (LOCKED_ORIGINAL, tr("画质: 锁原画", "Quality: Locked Original")),
@@ -604,7 +604,14 @@ impl SessionWindowController {
             (3, tr("画质: 流畅", "Quality: Smooth")),
             (4, tr("画质: 省流", "Quality: Saver")),
         ];
-        let quality_dd = gtk4::DropDown::from_strings(&quality_choices.map(|(_, label)| label));
+        if self.prefs.borrow().lan_unlimited_quality && self.session.is_direct_or_lan() {
+            quality_choices.push((
+                crate::models::LAN_UNLIMITED,
+                tr("画质: 无限制 (直连/P2P)", "Quality: Unlimited (Direct/P2P)"),
+            ));
+        }
+        let quality_labels: Vec<&str> = quality_choices.iter().map(|(_, label)| *label).collect();
+        let quality_dd = gtk4::DropDown::from_strings(&quality_labels);
         quality_dd.set_focus_on_click(false);
         quality_dd.set_tooltip_text(Some(tr(
             "锁原画保持分辨率（长边最高 2560 像素），带宽不足时降低帧率。",

@@ -59,8 +59,9 @@ public static class SidebarTabExtensions
 internal static class StreamQualityModes
 {
     public const uint Locked = 5;
+    public const uint LanUnlimited = 99;
     public const int LockedLongEdge = 2560;
-    public static uint Normalize(uint mode) => mode <= Locked ? mode : 0u;
+    public static uint Normalize(uint mode) => (mode <= Locked || mode == LanUnlimited) ? mode : 0u;
 }
 
 public enum StreamNetworkTier

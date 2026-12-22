@@ -1045,22 +1045,23 @@
                                                            VerticalAlignment="Center" />
                                             </DockPanel>
                                         </StackPanel>
-                                        <StackPanel x:Name="DiagHeaderActionsPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <WrapPanel x:Name="DiagHeaderActionsPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button x:Name="DiagHeaderCopyBtn"
                                                     Visibility="Collapsed"
-                                                    Margin="0,0,8,0"
+                                                    Margin="0,0,8,4"
                                                     Padding="12,7"
                                                     FontSize="12.5"
                                                     VerticalAlignment="Center"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     Click="DiagHeaderCopyBtn_Click" />
                                             <Button x:Name="DiagHeaderActionBtn"
+                                                    Margin="0,0,0,4"
                                                     Padding="14,8"
                                                     FontSize="12.5"
                                                     VerticalAlignment="Center"
                                                     Style="{StaticResource PrimaryButtonStyle}"
                                                     Click="DiagHeaderActionBtn_Click" />
-                                        </StackPanel>
+                                        </WrapPanel>
                                     </Grid>
                                 </Border>
 
@@ -1439,14 +1440,15 @@
                                 <TextBlock Text="{DynamicResource L_sec_capture_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,14" />
 
                                 <StackPanel Margin="0,0,0,12">
-                                    <WrapPanel Orientation="Horizontal">
-                                        <TextBlock Text="{DynamicResource L_sec_default_quality_label}" MinWidth="132" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource TextPrimary}" />
-                                        <Button x:Name="QualityAutoBtn" Content="{DynamicResource L_quality_auto}" Margin="0,0,6,0" Padding="11,6" Click="QualityAutoBtn_Click" />
-                                        <Button x:Name="QualityHighBtn" Content="{DynamicResource L_quality_high}" Margin="0,0,6,0" Padding="11,6" Click="QualityHighBtn_Click" />
-                                        <Button x:Name="QualityLockedBtn" Content="{DynamicResource L_quality_locked}" Margin="0,0,6,0" Padding="11,6" Click="QualityLockedBtn_Click" />
-                                        <Button x:Name="QualityBalancedBtn" Content="{DynamicResource L_quality_balanced}" Margin="0,0,6,0" Padding="11,6" Click="QualityBalancedBtn_Click" />
-                                        <Button x:Name="QualitySmoothBtn" Content="{DynamicResource L_quality_smooth}" Margin="0,0,6,0" Padding="11,6" Click="QualitySmoothBtn_Click" />
-                                        <Button x:Name="QualityLowBtn" Content="{DynamicResource L_quality_low}" Padding="11,6" Click="QualityLowBtn_Click" />
+                                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,-6">
+                                        <TextBlock Text="{DynamicResource L_sec_default_quality_label}" MinWidth="132" Margin="0,0,8,6" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource TextPrimary}" />
+                                        <Button x:Name="QualityAutoBtn" Content="{DynamicResource L_quality_auto}" Margin="0,0,6,6" Padding="11,6" Click="QualityAutoBtn_Click" />
+                                        <Button x:Name="QualityHighBtn" Content="{DynamicResource L_quality_high}" Margin="0,0,6,6" Padding="11,6" Click="QualityHighBtn_Click" />
+                                        <Button x:Name="QualityLockedBtn" Content="{DynamicResource L_quality_locked}" Margin="0,0,6,6" Padding="11,6" Click="QualityLockedBtn_Click" />
+                                        <Button x:Name="QualityBalancedBtn" Content="{DynamicResource L_quality_balanced}" Margin="0,0,6,6" Padding="11,6" Click="QualityBalancedBtn_Click" />
+                                        <Button x:Name="QualitySmoothBtn" Content="{DynamicResource L_quality_smooth}" Margin="0,0,6,6" Padding="11,6" Click="QualitySmoothBtn_Click" />
+                                        <Button x:Name="QualityLowBtn" Content="{DynamicResource L_quality_low}" Margin="0,0,6,6" Padding="11,6" Click="QualityLowBtn_Click" />
+                                        <Button x:Name="QualityUnlimitedBtn" Content="{DynamicResource L_quality_lan_unlimited}" Margin="0,0,0,6" Padding="11,6" Click="QualityUnlimitedBtn_Click" Visibility="Collapsed" />
                                     </WrapPanel>
                                     <TextBlock x:Name="DefaultQualityDetailText" TextWrapping="Wrap" Margin="140,4,0,0" FontSize="11.5" Foreground="{StaticResource TextSecondary}" />
                                 </StackPanel>
@@ -1465,6 +1467,19 @@
                                           FontSize="12.5"
                                           Checked="QualityCheck_Changed"
                                           Unchecked="QualityCheck_Changed" />
+
+                                <CheckBox x:Name="LanUnlimitedQualityCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_lan_unlimited_quality}"
+                                          Margin="0,0,0,4"
+                                          FontSize="12.5"
+                                          Checked="QualityCheck_Changed"
+                                          Unchecked="QualityCheck_Changed" />
+                                <TextBlock Text="{DynamicResource L_sec_lan_unlimited_quality_hint}"
+                                           TextWrapping="Wrap"
+                                           Margin="42,0,0,11"
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondary}" />
 
                                 <CheckBox x:Name="DebugHudCheck"
                                           Style="{StaticResource ModernToggleSwitchStyle}"
@@ -1739,16 +1754,16 @@
                     <!-- Self-Host AI Deploy Prompt -->
                     <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="16,12" Margin="0,0,0,12">
                         <StackPanel>
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{DynamicResource L_net_selfhost_title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
-                                    <TextBlock x:Name="CopiedPromptBadge" Text="{DynamicResource L_net_prompt_copied_badge}" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource OnlineGreen}" Visibility="Collapsed" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Content="{DynamicResource L_net_copy_prompt_btn}" Padding="10,4" FontSize="11" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}" Click="CopyDeployPromptOnlyBtn_Click" />
-                                    <Button Content="{DynamicResource L_net_copy_open_gh_btn}" Padding="10,4" FontSize="11" Style="{StaticResource PrimaryButtonStyle}" Click="CopyDeployPromptOpenGithubBtn_Click" />
-                                </StackPanel>
-                            </Grid>
+                            <DockPanel Margin="0,0,0,6" LastChildFill="True">
+                                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,-6,-4">
+                                    <Button Content="{DynamicResource L_net_copy_prompt_btn}" Padding="10,4" FontSize="11" Margin="0,0,6,4" Style="{StaticResource SecondaryButtonStyle}" Click="CopyDeployPromptOnlyBtn_Click" />
+                                    <Button Content="{DynamicResource L_net_copy_open_gh_btn}" Padding="10,4" FontSize="11" Margin="0,0,6,4" Style="{StaticResource PrimaryButtonStyle}" Click="CopyDeployPromptOpenGithubBtn_Click" />
+                                </WrapPanel>
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource L_net_selfhost_title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="CopiedPromptBadge" Text="{DynamicResource L_net_prompt_copied_badge}" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource OnlineGreen}" Visibility="Collapsed" VerticalAlignment="Center" />
+                                </WrapPanel>
+                            </DockPanel>
                             <Border Background="#F0F9FF" BorderBrush="#BAE6FD" BorderThickness="1" CornerRadius="7" Padding="10,6" MaxHeight="66">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                                     <TextBlock x:Name="DeployPromptText"
@@ -1762,17 +1777,17 @@
                     </Border>
 
                     <!-- Diagnostic Log Toolbar -->
-                    <Grid Grid.Row="2" Margin="0,0,0,8">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <DockPanel Grid.Row="2" Margin="0,0,0,8" LastChildFill="True">
+                        <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,-6,-4">
+                            <Button Content="{DynamicResource L_net_copy_report}" Padding="11,5" FontSize="11.5" Margin="0,0,6,4" Style="{StaticResource PrimaryButtonStyle}" Click="CopyDiagLogsBtn_Click" />
+                            <Button Content="{DynamicResource L_net_open_log_dir}" Padding="11,5" FontSize="11.5" Margin="0,0,6,4" Style="{StaticResource SecondaryButtonStyle}" Click="OpenLogDirBtn_Click" />
+                            <Button Content="{DynamicResource L_btn_clear}" Padding="11,5" FontSize="11.5" Margin="0,0,6,4" Style="{StaticResource SecondaryButtonStyle}" Click="ClearLogsBtn_Click" />
+                        </WrapPanel>
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="{DynamicResource L_net_logs_title}" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,12,0" VerticalAlignment="Center" />
                             <ComboBox x:Name="LogLevelCombo" Width="144" Height="30" SelectionChanged="LogLevelCombo_SelectionChanged" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="{DynamicResource L_net_copy_report}" Padding="11,5" FontSize="11.5" Margin="0,0,6,0" Style="{StaticResource PrimaryButtonStyle}" Click="CopyDiagLogsBtn_Click" />
-                            <Button Content="{DynamicResource L_net_open_log_dir}" Padding="11,5" FontSize="11.5" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}" Click="OpenLogDirBtn_Click" />
-                            <Button Content="{DynamicResource L_btn_clear}" Padding="11,5" FontSize="11.5" Style="{StaticResource SecondaryButtonStyle}" Click="ClearLogsBtn_Click" />
-                        </StackPanel>
-                    </Grid>
+                        </WrapPanel>
+                    </DockPanel>
 
                     <!-- Log Console -->
                     <Border Grid.Row="3" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10" Padding="8">

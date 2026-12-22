@@ -561,8 +561,10 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
     private var showDebugHUD = false
     private var isAudioMuted = false
     private var currentQualityMode: StreamQualityMode = .auto
+    private var lanUnlimitedEnabled = false
     private var remoteHostOS: String = ""
     private var currentHostScreenPower = HostScreenPowerSnapshot()
+    private var currentSessionLink: SessionLink?
     private var isTerminatingProgrammatically = false
     private var parentWatchTimer: Timer?
     private var hasLaunched = false
@@ -811,6 +813,13 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
             if let wan = msg.thirdBoolValue {
                 fastVideoRouter.setWanJitterMode(wan)
             }
+            if let unlimited = msg.lanUnlimitedEnabled {
+                lanUnlimitedEnabled = unlimited
+            }
+            let allowUnlimited = lanUnlimitedEnabled && currentSessionLink?.tier != .wanRelay
+            for ctrl in proxyWindows.values {
+                ctrl.setLanUnlimitedAvailable(allowUnlimited)
+            }
             if msg.stringValue == "clear_suppressed" {
                 locallyClosedWindows.removeAll()
                 fastVideoRouter.unsuppressAll()
@@ -870,6 +879,15 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
                 }
             }
 
+        case .setLanUnlimitedEnabled:
+            if let enabled = msg.boolValue {
+                lanUnlimitedEnabled = enabled
+                let allowUnlimited = lanUnlimitedEnabled && currentSessionLink?.tier != .wanRelay
+                for ctrl in proxyWindows.values {
+                    ctrl.setLanUnlimitedAvailable(allowUnlimited)
+                }
+            }
+
         case .setWanJitterMode:
             if let wan = msg.boolValue {
                 fastVideoRouter.setWanJitterMode(wan)
@@ -889,6 +907,14 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
                 for ctrl in proxyWindows.values {
                     ctrl.setHostScreenPower(snap)
                 }
+            }
+
+        case .setLinkInfo:
+            currentSessionLink = msg.sessionLink
+            let allowUnlimited = lanUnlimitedEnabled && currentSessionLink?.tier != .wanRelay
+            for ctrl in proxyWindows.values {
+                ctrl.setSessionLink(msg.sessionLink)
+                ctrl.setLanUnlimitedAvailable(allowUnlimited)
             }
 
         case .setLanguage:
@@ -1031,8 +1057,10 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         controller.setDebugHUDVisible(showDebugHUD)
         controller.setAudioMuted(isAudioMuted)
         controller.setQualityMode(currentQualityMode)
+        controller.setLanUnlimitedAvailable(lanUnlimitedEnabled && currentSessionLink?.tier != .wanRelay)
         controller.setRemoteHostOS(remoteHostOS)
         controller.setHostScreenPower(currentHostScreenPower)
+        controller.setSessionLink(currentSessionLink)
         controller.onToggleAudioMute = { [weak self] in
             self?.ipcClient.sendControl(ProxyToParentControl(kind: .toggleAudioMute))
         }

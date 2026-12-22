@@ -99,9 +99,11 @@ struct ParentToProxyControl: Codable, Sendable {
         case setDebugHUD
         case setAudioMuted
         case setQualityMode
+        case setLanUnlimitedEnabled
         case setWanJitterMode
         case setRemoteHostOS
         case setHostScreenPower
+        case setLinkInfo
         case setLanguage
         case updateBadge
         case updateIcon
@@ -123,12 +125,14 @@ struct ParentToProxyControl: Codable, Sendable {
     var stringValue: String? = nil
     var secondBoolValue: Bool? = nil
     var thirdBoolValue: Bool? = nil
+    var lanUnlimitedEnabled: Bool? = nil
     var blobID: String? = nil
     var filename: String? = nil
     var filePath: String? = nil
     var receivedBytes: UInt64? = nil
     var totalBytes: UInt64? = nil
     var hostScreenPower: HostScreenPowerSnapshot? = nil
+    var sessionLink: SessionLink? = nil
 }
 
 struct ProxyToParentControl: Codable, Sendable {

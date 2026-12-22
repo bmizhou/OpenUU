@@ -225,6 +225,13 @@ impl RemotePeerSession {
         }
     }
 
+    pub fn is_direct_or_lan(&self) -> bool {
+        self.state
+            .lock()
+            .map(|g| crate::models::StreamNetworkTier::from_link_mode(&g.link_mode) != crate::models::StreamNetworkTier::WanRelay)
+            .unwrap_or(true)
+    }
+
     pub fn quality_mode(&self) -> u32 {
         self.state.lock().map(|g| g.quality_mode).unwrap_or(0)
     }
@@ -237,7 +244,10 @@ impl RemotePeerSession {
     }
 
     pub fn set_quality_mode(&self, mode: u32) {
-        let mode = ClientStreamQualityConfig::preset(mode).mode;
+        let mut mode = ClientStreamQualityConfig::preset(mode).mode;
+        if mode == crate::models::LAN_UNLIMITED && !self.is_direct_or_lan() {
+            mode = 1;
+        }
         if let Ok(mut st) = self.state.lock() {
             st.quality_mode = mode;
         }
@@ -379,12 +389,23 @@ impl RemotePeerSession {
                         peer_os,
                         physical_lan,
                     } => {
+                        let mut downgraded_from_unlimited = false;
                         if let Ok(mut st) = self.state.lock() {
                             st.link_mode = link_mode.clone();
                             st.rtt_ms = rtt_ms;
                             if !peer_os.is_empty() {
                                 st.peer_os = peer_os.clone();
                             }
+                            if st.quality_mode == crate::models::LAN_UNLIMITED
+                                && crate::models::StreamNetworkTier::from_link_mode(&link_mode)
+                                    == crate::models::StreamNetworkTier::WanRelay
+                            {
+                                st.quality_mode = 1;
+                                downgraded_from_unlimited = true;
+                            }
+                        }
+                        if downgraded_from_unlimited {
+                            Self::send_quality(&self.bridge, 1, false);
                         }
                         let _ = self.ui_tx.try_send(SessionUiEvent::LinkQuality {
                             link_mode,

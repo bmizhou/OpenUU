@@ -82,7 +82,14 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     public string LinkBadge
     {
         get => _linkBadge;
-        private set => SetField(ref _linkBadge, value);
+        private set
+        {
+            if (SetField(ref _linkBadge, value))
+            {
+                foreach (var win in _proxyWindows.Values)
+                    win.SetLinkBadge(value);
+            }
+        }
     }
 
     private string _statusMessage = L10n.T("sess.disconnected");
@@ -168,6 +175,8 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
 
     private uint EffectiveNegotiatedLongEdge()
     {
+        if (QualityMode == StreamQualityModes.LanUnlimited)
+            return 0u;
         if (QualityMode == StreamQualityModes.Locked)
         {
             return _displayLongEdge > 0
@@ -263,9 +272,27 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         );
     }
 
+    public bool LanUnlimitedQualityEnabled { get; private set; }
+
+    public void SetLanUnlimitedQualityEnabled(bool enabled)
+    {
+        LanUnlimitedQualityEnabled = enabled;
+        bool available = enabled && _lastLinkTier != StreamNetworkTier.WanRelay;
+        foreach (var win in _proxyWindows.Values)
+            win.SetLanUnlimitedAvailable(available);
+        if (!enabled && QualityMode == StreamQualityModes.LanUnlimited)
+            ApplyStreamQuality(1u, PreferHevc);
+    }
+
     public void ApplyStreamQuality(uint mode, bool preferHevc = true)
     {
-        QualityMode = StreamQualityModes.Normalize(mode);
+        uint normalized = StreamQualityModes.Normalize(mode);
+        if (normalized == StreamQualityModes.LanUnlimited &&
+            (!LanUnlimitedQualityEnabled || _lastLinkTier == StreamNetworkTier.WanRelay))
+        {
+            normalized = 1u;
+        }
+        QualityMode = normalized;
         PreferHevc = preferHevc;
         foreach (var win in _proxyWindows.Values)
             win.SetQualityMode(QualityMode);
@@ -535,6 +562,11 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                             }
                         }
                         VideoRouter.SetWanJitterMode(tier != StreamNetworkTier.Lan);
+                        bool unlimitedAvailable = LanUnlimitedQualityEnabled && tier != StreamNetworkTier.WanRelay;
+                        foreach (var win in _proxyWindows.Values)
+                            win.SetLanUnlimitedAvailable(unlimitedAvailable);
+                        if (tier == StreamNetworkTier.WanRelay && QualityMode == StreamQualityModes.LanUnlimited)
+                            ApplyStreamQuality(1u, PreferHevc);
                         LinkBadge = tier.RouteLabel(evt.LinkTransport, rtt);
                         OnStateMutated?.Invoke();
                         break;
@@ -989,8 +1021,10 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
             pw.ShowHevcUnsupportedNotice();
 
         pw.SetDebugHudVisible(_showDebugHud);
+        pw.SetLinkBadge(LinkBadge);
         pw.SetAudioMuted(_isAudioMuted);
         pw.SetQualityMode(QualityMode);
+        pw.SetLanUnlimitedAvailable(LanUnlimitedQualityEnabled && _lastLinkTier != StreamNetworkTier.WanRelay);
         pw.SetRemoteHostOs(_remoteHostOs);
         pw.SetHostScreenPower(_hostScreenPower);
         pw.OnToggleAudioMute = () => IsAudioMuted = !IsAudioMuted;

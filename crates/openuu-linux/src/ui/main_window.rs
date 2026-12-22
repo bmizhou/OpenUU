@@ -712,6 +712,12 @@ impl MainWindow {
         ));
         dyn_res_chk.set_active(self.prefs.borrow().dynamic_resolution);
 
+        let lan_unlimited_chk = gtk4::CheckButton::with_label(tr(
+            "在画质菜单中显示「无限制」档位（仅局域网/P2P直连，1:1原生满刷高负载）",
+            "Show Unlimited option in Quality menu (Direct/P2P only, native 1:1 uncapped)",
+        ));
+        lan_unlimited_chk.set_active(self.prefs.borrow().lan_unlimited_quality);
+
         let mac_cmd_chk = gtk4::CheckButton::with_label(tr(
             "远控 macOS 时将 Linux Ctrl 映射为 ⌘ Command",
             "Map Linux Ctrl to ⌘ Command when controlling macOS",
@@ -748,6 +754,18 @@ impl MainWindow {
                 prefs.borrow_mut().dynamic_resolution = active;
                 prefs.borrow().save();
                 hc.set_stream_tuning(fps, active);
+            });
+        }
+        {
+            let prefs = self.prefs.clone();
+            lan_unlimited_chk.connect_toggled(move |chk| {
+                let active = chk.is_active();
+                let mut p = prefs.borrow_mut();
+                p.lan_unlimited_quality = active;
+                if !active && p.quality_mode == crate::models::LAN_UNLIMITED {
+                    p.quality_mode = 0;
+                }
+                p.save();
             });
         }
         {
@@ -799,8 +817,9 @@ impl MainWindow {
         pref_grid.attach(&gtk4::Label::new(Some(tr("远控键盘模式:", "Keyboard Input:"))), 0, 2, 1, 1);
         pref_grid.attach(&kb_mode_dd, 1, 2, 1, 1);
         pref_grid.attach(&dyn_res_chk, 0, 3, 2, 1);
-        pref_grid.attach(&mac_cmd_chk, 0, 4, 2, 1);
-        pref_grid.attach(&clip_chk, 0, 5, 2, 1);
+        pref_grid.attach(&lan_unlimited_chk, 0, 4, 2, 1);
+        pref_grid.attach(&mac_cmd_chk, 0, 5, 2, 1);
+        pref_grid.attach(&clip_chk, 0, 6, 2, 1);
         pref_frame.set_child(Some(&pref_grid));
 
         // WAN Server Configuration
@@ -968,7 +987,14 @@ impl MainWindow {
     ) {
         let cfg_dir = app_config_dir();
         let port = self.prefs.borrow().host_port;
-        let q_mode = self.prefs.borrow().quality_mode;
+        let q_mode = {
+            let p = self.prefs.borrow();
+            if p.quality_mode == crate::models::LAN_UNLIMITED && !p.lan_unlimited_quality {
+                0
+            } else {
+                p.quality_mode
+            }
+        };
 
         match RemotePeerSession::connect(target, port, pin, Some(&cfg_dir), q_mode, no_trust) {
             Ok(session) => {

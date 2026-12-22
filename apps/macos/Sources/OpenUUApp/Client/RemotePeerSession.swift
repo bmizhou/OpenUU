@@ -47,6 +47,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     @Published var remoteApps: [RemoteAppSummary] = []
     @Published var openWindowCount: Int = 0
     @Published var qualityMode: StreamQualityMode = .auto
+    @Published var lanUnlimitedQualityEnabled: Bool = false
     @Published var preferHEVC: Bool = true
     @Published var latestVideoTelemetryByWindow: [UInt32: VideoStreamTelemetry] = [:]
 
@@ -59,13 +60,23 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         })
     }
 
+    func setLanUnlimitedQualityEnabled(_ enabled: Bool) {
+        lanUnlimitedQualityEnabled = enabled
+        broadcastToSessionProxies(ParentToProxyControl(kind: .setLanUnlimitedEnabled, boolValue: enabled))
+        if !enabled && qualityMode == .lanUnlimited {
+            applyStreamQuality(mode: .high, preferHEVC: preferHEVC)
+        }
+    }
+
     func applyStreamQuality(mode: StreamQualityMode, preferHEVC: Bool = true) {
-        self.qualityMode = mode
+        let isRelay = link?.tier == .wanRelay
+        let effectiveMode: StreamQualityMode = (mode == .lanUnlimited && (!lanUnlimitedQualityEnabled || isRelay)) ? .high : mode
+        self.qualityMode = effectiveMode
         self.preferHEVC = preferHEVC
-        broadcastToSessionProxies(ParentToProxyControl(kind: .setQualityMode, uint32Value: mode.rawValue))
+        broadcastToSessionProxies(ParentToProxyControl(kind: .setQualityMode, uint32Value: effectiveMode.rawValue))
         if phase.isConnected {
             bridge.sendStreamQuality(
-                qualityMode: mode.rawValue,
+                qualityMode: effectiveMode.rawValue,
                 preferHEVC: preferHEVC,
                 hevcUnsupported: false
             )
@@ -270,12 +281,19 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                         self.isWanMode = wan
                         self.broadcastToSessionProxies(ParentToProxyControl(kind: .setWanJitterMode, boolValue: wan))
                     }
+                    if tier == .wanRelay && self.qualityMode == .lanUnlimited {
+                        self.applyStreamQuality(mode: .high, preferHEVC: self.preferHEVC)
+                    }
                     if let os = evt.peer_os?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
                        !os.isEmpty, self.remotePeerOS != os {
                         self.remotePeerOS = os
                         self.broadcastToSessionProxies(ParentToProxyControl(kind: .setRemoteHostOS, stringValue: os))
                     }
-                    self.link = SessionLink(tier: tier, transport: evt.link_transport, rtt: rtt)
+                    let newLink = SessionLink(tier: tier, transport: evt.link_transport, rtt: rtt)
+                    if self.link != newLink {
+                        self.link = newLink
+                        self.broadcastToSessionProxies(ParentToProxyControl(kind: .setLinkInfo, sessionLink: newLink))
+                    }
                     self.onStateMutated?()
                 case "host_screen_power_state":
                     let snap = HostScreenPowerSnapshot(
@@ -434,7 +452,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                 boolValue: showDebugHUD,
                 uint32Value: qualityMode.rawValue,
                 secondBoolValue: isAudioMuted,
-                thirdBoolValue: isWanMode
+                thirdBoolValue: isWanMode,
+                lanUnlimitedEnabled: lanUnlimitedQualityEnabled
             ),
             to: appKey
         )
@@ -447,6 +466,12 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         if hostScreenPower.supported {
             dockProxyManager.ipcServer.sendControl(
                 ParentToProxyControl(kind: .setHostScreenPower, hostScreenPower: hostScreenPower),
+                to: appKey
+            )
+        }
+        if let link {
+            dockProxyManager.ipcServer.sendControl(
+                ParentToProxyControl(kind: .setLinkInfo, sessionLink: link),
                 to: appKey
             )
         }
@@ -815,10 +840,17 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                 uint32Value: qualityMode.rawValue,
                 stringValue: "clear_suppressed",
                 secondBoolValue: isAudioMuted,
-                thirdBoolValue: isWanMode
+                thirdBoolValue: isWanMode,
+                lanUnlimitedEnabled: lanUnlimitedQualityEnabled
             ),
             to: appKey
         )
+        if let link {
+            dockProxyManager.ipcServer.sendControl(
+                ParentToProxyControl(kind: .setLinkInfo, sessionLink: link),
+                to: appKey
+            )
+        }
         dockProxyManager.activateAndFocus(appKey: appKey, retryUntilFrontmost: true)
         bridge.startRemoteSession(bundleID: app.bundle_id, windowID: 0)
         onStatusLog?(L10n.f("log.session_opening_app", alias, app.name))
