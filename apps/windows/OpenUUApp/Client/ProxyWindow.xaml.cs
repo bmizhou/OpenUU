@@ -64,16 +64,27 @@ public partial class ProxyWindow : Window
     private const int WMSZ_BOTTOMRIGHT = 8;
     private const string DetachedBarRegPath = @"Software\OpenUU";
     private const string DetachedBarRegValue = "ProxyTitlebarDetached";
+    private const string PinnedBarRegValue = "ProxyTitlebarPinned";
     private bool _isTitlebarDetached;
+    private bool _isTitlebarPinned;
     private Window? _detachedBarWindow;
     private WpfButton? _detachedCloseRemoteBtn;
     private WpfButton? _detachedWinKeysBtn;
     private TextBlock? _detachedTitleText;
     private WpfButton? _detachedDockBtn;
+    private WpfButton? _detachedFullscreenBtn;
+    private System.Windows.Shapes.Path? _detachedFullscreenIcon;
     private WpfButton? _detachedQualityBtn;
     private WpfButton? _detachedHostScreenBtn;
     private WpfButton? _detachedMuteBtn;
     private WpfButton? _detachedCloseStreamBtn;
+    private bool _isFullscreen;
+    private Rect _fullscreenRestoreBounds;
+    private WindowState _fullscreenRestoreState = WindowState.Normal;
+    private double? _fullscreenRestoreProportionalScale;
+    private bool _wasDetachedBeforeFullscreen;
+    private const string FullscreenEnterPathData = "M 1,4 L 1,1 L 4,1 M 7,1 L 10,1 L 10,4 M 10,7 L 10,10 L 7,10 M 4,10 L 1,10 L 1,7";
+    private const string FullscreenExitPathData = "M 4,1 L 4,4 L 1,4 M 7,1 L 7,4 L 10,4 M 7,10 L 7,7 L 10,7 M 4,10 L 4,7 L 1,7";
     private readonly record struct CapsuleMaximizeSnapshot(
         Rect RestoreBounds,
         double? RestoreProportionalScale,
@@ -196,6 +207,8 @@ public partial class ProxyWindow : Window
         };
 
         _isTitlebarDetached = LoadDetachedBarPreference();
+        _isTitlebarPinned = LoadPinnedBarPreference();
+        UpdatePinBarVisuals();
 
         SourceInitialized += OnSourceInitialized;
         Loaded += (_, _) =>
@@ -205,6 +218,10 @@ public partial class ProxyWindow : Window
             {
                 EnsureDetachedBarAttached();
                 RepositionDetachedBar();
+            }
+            else if (!IsFloatingPopover && _isTitlebarPinned)
+            {
+                HoverTitlebarPill.Visibility = Visibility.Visible;
             }
             ReportDisplayLongEdge();
         };
@@ -331,27 +348,36 @@ public partial class ProxyWindow : Window
                 _isUserBorderResizing = _pendingSysCommandIsResize;
                 _pendingSysCommandIsResize = false;
                 _sizeMoveDidResize = false;
-                _isProportionalScaleResize = _isUserBorderResizing && IsProportionalScaleModifierPressed();
+                {
+                    bool isFullDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
+                    _isProportionalScaleResize = _isUserBorderResizing && (isFullDesktop || IsProportionalScaleModifierPressed());
+                }
                 if (_isUserBorderResizing)
                     _capsuleMaximizeSnapshot = null;
                 if (_isUserBorderResizing && !_isProportionalScaleResize)
+                {
                     _proportionalScaleFactor = null;
+                    VideoImage.Stretch = Stretch.Uniform;
+                }
                 _settleAspectCts?.Cancel();
                 break;
 
             case WM_SIZING:
-                if (_isInSizeMoveLoop && !_isDraggingCapsuleMove && !_isDraggingFromDetachedBar)
+                if (_isInSizeMoveLoop && !_isFullscreen && !_isDraggingCapsuleMove && !_isDraggingFromDetachedBar)
                 {
                     bool wasResizing = _isUserBorderResizing;
+                    bool isFullDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
                     _isUserBorderResizing = true;
                     _capsuleMaximizeSnapshot = null;
-                    if (!_isProportionalScaleResize && IsProportionalScaleModifierPressed())
+                    if (!_isProportionalScaleResize && (isFullDesktop || IsProportionalScaleModifierPressed()))
                     {
                         _isProportionalScaleResize = true;
+                        VideoImage.Stretch = Stretch.Fill;
                     }
                     else if (!wasResizing && !_isProportionalScaleResize)
                     {
                         _proportionalScaleFactor = null;
+                        VideoImage.Stretch = Stretch.Uniform;
                     }
 
                     if (_isProportionalScaleResize &&
@@ -381,6 +407,8 @@ public partial class ProxyWindow : Window
                 _isProportionalScaleResize = false;
                 _pendingSysCommandIsResize = false;
                 _sizeMoveDidResize = false;
+                if (VideoImage.Stretch != Stretch.Fill)
+                    VideoImage.Stretch = Stretch.Fill;
 
                 if (wasBorderResize && _hasAutoSized && _currentWindowId != 0 && WindowState == WindowState.Normal)
                 {
@@ -522,12 +550,32 @@ public partial class ProxyWindow : Window
         return SystemParameters.WorkArea;
     }
 
+    private (System.Drawing.Rectangle PhysBounds, Rect DipBounds) GetCurrentMonitorFullBounds()
+    {
+        if (_hwnd != IntPtr.Zero)
+        {
+            try
+            {
+                var bounds = System.Windows.Forms.Screen.FromHandle(_hwnd).Bounds;
+                double dpi = Math.Max(0.5, Win32Interop.GetDpiScale(_hwnd));
+                return (bounds, new Rect(bounds.Left / dpi, bounds.Top / dpi, bounds.Width / dpi, bounds.Height / dpi));
+            }
+            catch
+            {
+            }
+        }
+        var primary = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        return (primary, new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight));
+    }
+
     public void RefreshLocalizedUi()
     {
         bool isDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
         CloseStreamBtn.Content = isDesktop ? L10n.T("proxy.exit_desktop") : L10n.T("proxy.close_stream");
         MuteAudioBtn.ToolTip = _isAudioMuted ? L10n.T("proxy.audio_muted_tip") : L10n.T("proxy.audio_on_tip");
         DockToggleBtn.ToolTip = L10n.T("proxy.dock_bar_above_tip");
+        UpdatePinBarVisuals();
+        UpdateFullscreenButtonVisuals();
         UpdateQualityButtonVisuals();
         SyncDetachedBarContent();
         if (!IsFloatingPopover)
@@ -679,7 +727,14 @@ public partial class ProxyWindow : Window
         RemoteLogicalSize = new System.Windows.Size(logW, logH);
 
         bool recentlyResizedByUser = _isUserBorderResizing || (Environment.TickCount64 - _lastUserResizeMs) < 750;
-        if (!_hasAutoSized || (sizeChanged && !recentlyResizedByUser))
+        if (_isFullscreen)
+        {
+            _hasAutoSized = true;
+            UpdateFullscreenSurfaceLayout();
+            ApplyVideoScalingMode();
+            ReportDisplayLongEdge(forceExact: true);
+        }
+        else if (!_hasAutoSized || (sizeChanged && !recentlyResizedByUser))
         {
             bool isInitialAutoSize = !_hasAutoSized;
             _hasAutoSized = true;
@@ -779,12 +834,19 @@ public partial class ProxyWindow : Window
             RepositionDetachedBar();
 
         if (IsFloatingPopover ||
+            _isFullscreen ||
             _isApplyingProgrammaticSize ||
             !_hasAutoSized ||
             _currentWindowId == 0 ||
             _isDraggingCapsuleMove ||
             _isDraggingFromDetachedBar)
         {
+            if (_isFullscreen)
+            {
+                UpdateFullscreenSurfaceLayout();
+                ApplyVideoScalingMode();
+                ReportDisplayLongEdge(forceExact: true);
+            }
             return;
         }
 
@@ -840,7 +902,7 @@ public partial class ProxyWindow : Window
                 await Task.Delay(320, ct);
                 Dispatcher.Invoke(() =>
                 {
-                    if (ct.IsCancellationRequested || _isInSizeMoveLoop || _isUserBorderResizing ||
+                    if (ct.IsCancellationRequested || _isFullscreen || _isInSizeMoveLoop || _isUserBorderResizing ||
                         _isDraggingCapsuleMove || _isDraggingFromDetachedBar ||
                         WindowState != WindowState.Normal ||
                         RemoteLogicalSize.Width <= 10 || RemoteLogicalSize.Height <= 10)
@@ -992,7 +1054,7 @@ public partial class ProxyWindow : Window
 
     private void OnRootMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!_isDraggingCapsuleMove && _openPillMenuCount == 0 && !HoverTitlebarPill.IsMouseOver)
+        if (!_isTitlebarPinned && !_isDraggingCapsuleMove && _openPillMenuCount == 0 && !HoverTitlebarPill.IsMouseOver)
         {
             HoverTitlebarPill.Visibility = Visibility.Collapsed;
         }
@@ -1024,7 +1086,7 @@ public partial class ProxyWindow : Window
 
         if (!IsFloatingPopover && !_isTitlebarDetached)
         {
-            if (local.Y <= 34.0 && !_isLeftMouseDown)
+            if (_isTitlebarPinned || (local.Y <= 34.0 && !_isLeftMouseDown))
                 HoverTitlebarPill.Visibility = Visibility.Visible;
             else if (local.Y > 42.0 && !HoverTitlebarPill.IsMouseOver && !_isDraggingCapsuleMove && _openPillMenuCount == 0)
                 HoverTitlebarPill.Visibility = Visibility.Collapsed;
@@ -1059,9 +1121,25 @@ public partial class ProxyWindow : Window
         _bridge.SendMouse(_currentWindowId, hx, hy, type: 0, button: 0, clickCount: 0, modifiers: hMods);
     }
 
+    private void OnRootPreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (IsFloatingPopover || _isTitlebarDetached || _isDraggingCapsuleMove)
+            return;
+        if (_isTitlebarPinned)
+        {
+            HoverTitlebarPill.Visibility = Visibility.Visible;
+            return;
+        }
+        var pt = e.GetPosition(RootContainer);
+        if (pt.Y <= 34.0 && !_isLeftMouseDown)
+            HoverTitlebarPill.Visibility = Visibility.Visible;
+        else if (pt.Y > 42.0 && !HoverTitlebarPill.IsMouseOver && _openPillMenuCount == 0)
+            HoverTitlebarPill.Visibility = Visibility.Collapsed;
+    }
+
     private void OnSurfaceMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!_isDraggingCapsuleMove && _openPillMenuCount == 0 && !HoverTitlebarPill.IsMouseOver && !RootContainer.IsMouseOver)
+        if (!_isTitlebarPinned && !_isDraggingCapsuleMove && _openPillMenuCount == 0 && !HoverTitlebarPill.IsMouseOver && !RootContainer.IsMouseOver)
             HoverTitlebarPill.Visibility = Visibility.Collapsed;
 
         if (_currentWindowId != 0 && !_isLeftMouseDown && !_isDraggingCapsuleMove)
@@ -1560,6 +1638,244 @@ public partial class ProxyWindow : Window
         InteractiveSurface.Focus();
     }
 
+    private void FullscreenBtn_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ToggleFullscreen();
+    }
+
+    private void ToggleFullscreen()
+    {
+        if (IsFloatingPopover || _currentWindowId == 0)
+            return;
+
+        if (_isFullscreen)
+            ExitFullscreen();
+        else
+            EnterFullscreen();
+    }
+
+    private void EnterFullscreen()
+    {
+        if (_isFullscreen || IsFloatingPopover)
+            return;
+
+        _settleAspectCts?.Cancel();
+        _lastUserResizeMs = Environment.TickCount64;
+        _suppressResizeSendUntilMs = Math.Max(_suppressResizeSendUntilMs, _lastUserResizeMs + 600);
+
+        _fullscreenRestoreState = WindowState;
+        _fullscreenRestoreProportionalScale = _proportionalScaleFactor;
+        if (WindowState == WindowState.Maximized)
+        {
+            _fullscreenRestoreBounds = RestoreBounds;
+        }
+        else
+        {
+            double curW = ActualWidth > 10 ? ActualWidth : Width;
+            double curH = ActualHeight > 10 ? ActualHeight : Height;
+            _fullscreenRestoreBounds = new Rect(Left, Top, curW, curH);
+        }
+
+        _wasDetachedBeforeFullscreen = _isTitlebarDetached;
+        if (_isTitlebarDetached)
+        {
+            _isTitlebarDetached = false;
+            TeardownDetachedBar();
+        }
+
+        _isFullscreen = true;
+        _capsuleMaximizeSnapshot = null;
+
+        var (physBounds, dipBounds) = GetCurrentMonitorFullBounds();
+
+        _isApplyingProgrammaticSize = true;
+        try
+        {
+            if (WindowState != WindowState.Normal)
+                WindowState = WindowState.Normal;
+
+            var chrome = WindowChrome.GetWindowChrome(this);
+            if (chrome != null)
+            {
+                chrome.ResizeBorderThickness = new Thickness(0);
+                chrome.CornerRadius = new CornerRadius(0);
+                chrome.GlassFrameThickness = new Thickness(0);
+            }
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                int cornerPref = Win32Interop.DWMWCP_DONOTROUND;
+                Win32Interop.DwmSetWindowAttribute(_hwnd, Win32Interop.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+            }
+
+            Left = dipBounds.Left;
+            Top = dipBounds.Top;
+            Width = dipBounds.Width;
+            Height = dipBounds.Height;
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                // Keep HWND_NOTOPMOST so Alt+Tab and local apps still work cleanly while covering the full monitor + taskbar.
+                Win32Interop.SetWindowPos(
+                    _hwnd,
+                    Win32Interop.HWND_NOTOPMOST,
+                    physBounds.Left,
+                    physBounds.Top,
+                    physBounds.Width,
+                    physBounds.Height,
+                    Win32Interop.SWP_SHOWWINDOW | Win32Interop.SWP_FRAMECHANGED
+                );
+            }
+        }
+        finally
+        {
+            _isApplyingProgrammaticSize = false;
+        }
+
+        DockToggleBtn.Visibility = Visibility.Collapsed;
+        UpdateFullscreenButtonVisuals();
+        UpdateFullscreenSurfaceLayout();
+        ApplyVideoScalingMode();
+        ReportDisplayLongEdge(forceExact: true);
+        HoverTitlebarPill.Visibility = _isTitlebarPinned ? Visibility.Visible : Visibility.Collapsed;
+        InteractiveSurface.Focus();
+    }
+
+    private void ExitFullscreen()
+    {
+        if (!_isFullscreen)
+            return;
+
+        _settleAspectCts?.Cancel();
+        _lastUserResizeMs = Environment.TickCount64;
+        _suppressResizeSendUntilMs = Math.Max(_suppressResizeSendUntilMs, _lastUserResizeMs + 600);
+        _isFullscreen = false;
+
+        _isApplyingProgrammaticSize = true;
+        try
+        {
+            InteractiveSurface.Width = double.NaN;
+            InteractiveSurface.Height = double.NaN;
+            InteractiveSurface.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+            InteractiveSurface.VerticalAlignment = VerticalAlignment.Stretch;
+
+            var chrome = WindowChrome.GetWindowChrome(this);
+            if (chrome != null)
+            {
+                chrome.ResizeBorderThickness = new Thickness(6);
+                chrome.CornerRadius = new CornerRadius(10);
+                chrome.GlassFrameThickness = new Thickness(1);
+            }
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                int cornerPref = Win32Interop.DWMWCP_ROUND;
+                Win32Interop.DwmSetWindowAttribute(_hwnd, Win32Interop.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+            }
+
+            var work = GetCurrentMonitorWorkAreaDip();
+            double restoreW = _fullscreenRestoreBounds.Width > 120 ? Math.Min(_fullscreenRestoreBounds.Width, work.Width) : Math.Min(960, work.Width);
+            double restoreH = _fullscreenRestoreBounds.Height > 80 ? Math.Min(_fullscreenRestoreBounds.Height, work.Height) : Math.Min(640, work.Height);
+            double restoreX = Math.Clamp(_fullscreenRestoreBounds.Left, work.Left, Math.Max(work.Left, work.Right - restoreW));
+            double restoreY = Math.Clamp(_fullscreenRestoreBounds.Top, work.Top, Math.Max(work.Top, work.Bottom - restoreH));
+
+            Left = Math.Round(restoreX);
+            Top = Math.Round(restoreY);
+            Width = Math.Round(restoreW);
+            Height = Math.Round(restoreH);
+            _proportionalScaleFactor = _fullscreenRestoreProportionalScale;
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                Win32Interop.SetWindowPos(
+                    _hwnd,
+                    Win32Interop.HWND_NOTOPMOST,
+                    0, 0, 0, 0,
+                    Win32Interop.SWP_NOMOVE | Win32Interop.SWP_NOSIZE | Win32Interop.SWP_FRAMECHANGED
+                );
+            }
+
+            if (_fullscreenRestoreState == WindowState.Maximized)
+                WindowState = WindowState.Maximized;
+        }
+        finally
+        {
+            _isApplyingProgrammaticSize = false;
+        }
+
+        DockToggleBtn.Visibility = Visibility.Visible;
+        UpdateFullscreenButtonVisuals();
+
+        if (_wasDetachedBeforeFullscreen)
+        {
+            _wasDetachedBeforeFullscreen = false;
+            SetTitlebarDetached(true, persist: false);
+        }
+        else
+        {
+            RepositionDetachedBar();
+            if (_isTitlebarPinned && !IsFloatingPopover)
+                HoverTitlebarPill.Visibility = Visibility.Visible;
+        }
+
+        ApplyVideoScalingMode();
+        ReportDisplayLongEdge(forceExact: true);
+        InteractiveSurface.Focus();
+    }
+
+    private void UpdateFullscreenSurfaceLayout()
+    {
+        if (!_isFullscreen)
+            return;
+
+        double hostW = RootContainer.ActualWidth > 10 ? RootContainer.ActualWidth : (ActualWidth > 10 ? ActualWidth : Width);
+        double hostH = RootContainer.ActualHeight > 10 ? RootContainer.ActualHeight : (ActualHeight > 10 ? ActualHeight : Height);
+        if (hostW <= 10 || hostH <= 10)
+            return;
+
+        if (RemoteLogicalSize.Width > 10 && RemoteLogicalSize.Height > 10)
+        {
+            double scale = Math.Min(hostW / RemoteLogicalSize.Width, hostH / RemoteLogicalSize.Height);
+            double fitW = Math.Max(160.0, Math.Round(RemoteLogicalSize.Width * scale));
+            double fitH = Math.Max(100.0, Math.Round(RemoteLogicalSize.Height * scale));
+            InteractiveSurface.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            InteractiveSurface.VerticalAlignment = VerticalAlignment.Center;
+            InteractiveSurface.Width = Math.Min(hostW, fitW);
+            InteractiveSurface.Height = Math.Min(hostH, fitH);
+        }
+        else
+        {
+            InteractiveSurface.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+            InteractiveSurface.VerticalAlignment = VerticalAlignment.Stretch;
+            InteractiveSurface.Width = double.NaN;
+            InteractiveSurface.Height = double.NaN;
+        }
+    }
+
+    private void UpdateFullscreenButtonVisuals()
+    {
+        var geom = Geometry.Parse(_isFullscreen ? FullscreenExitPathData : FullscreenEnterPathData);
+        var stroke = _isFullscreen
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(96, 165, 250))
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225));
+        string tip = _isFullscreen ? L10n.T("proxy.fullscreen_exit_tip") : L10n.T("proxy.fullscreen_enter_tip");
+
+        FullscreenBtnIcon.Data = geom;
+        FullscreenBtnIcon.Stroke = stroke;
+        FullscreenBtn.ToolTip = tip;
+
+        if (_detachedFullscreenIcon != null)
+        {
+            _detachedFullscreenIcon.Data = geom;
+            _detachedFullscreenIcon.Stroke = stroke;
+        }
+        if (_detachedFullscreenBtn != null)
+        {
+            _detachedFullscreenBtn.ToolTip = tip;
+        }
+    }
+
     private void HoverTitlebarPill_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
@@ -1569,11 +1885,14 @@ public partial class ProxyWindow : Window
         if (e.ClickCount == 2)
         {
             EndCapsuleMoveDrag();
-            ToggleCapsuleMaximize(proportional: IsProportionalScaleModifierPressed());
+            if (_isFullscreen)
+                ExitFullscreen();
+            else
+                ToggleCapsuleMaximize(proportional: IsProportionalScaleModifierPressed());
             return;
         }
 
-        if (WindowState == WindowState.Maximized)
+        if (_isFullscreen || WindowState == WindowState.Maximized)
             return;
 
         _isLeftMouseDown = false;
@@ -1629,7 +1948,7 @@ public partial class ProxyWindow : Window
         if (HoverTitlebarPill.IsMouseCaptured)
             HoverTitlebarPill.ReleaseMouseCapture();
 
-        if (!IsFloatingPopover && !_isTitlebarDetached && _openPillMenuCount == 0 && !HoverTitlebarPill.IsMouseOver)
+        if (!IsFloatingPopover && !_isTitlebarDetached && !_isTitlebarPinned && _openPillMenuCount == 0 && !HoverTitlebarPill.IsMouseOver)
         {
             var pt = System.Windows.Input.Mouse.GetPosition(RootContainer);
             bool insideTopBand = RootContainer.IsMouseOver && pt.Y >= 0 && pt.Y <= 38.0;
@@ -1682,6 +2001,7 @@ public partial class ProxyWindow : Window
             if (_openPillMenuCount == 0 &&
                 !IsFloatingPopover &&
                 !_isTitlebarDetached &&
+                !_isTitlebarPinned &&
                 !_isDraggingCapsuleMove &&
                 !HoverTitlebarPill.IsMouseOver)
             {
@@ -1701,6 +2021,70 @@ public partial class ProxyWindow : Window
             return;
         _bridge.SendKey(_currentWindowId, 13 /* W */, isDown: true, isRepeat: false, modifiers: KeyCodeMapper.ModCmd | 256u);
         _bridge.SendKey(_currentWindowId, 13 /* W */, isDown: false, isRepeat: false, modifiers: KeyCodeMapper.ModCmd | 256u);
+    }
+
+    private void PinBarBtn_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        SetTitlebarPinned(!_isTitlebarPinned);
+    }
+
+    private static bool LoadPinnedBarPreference()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(DetachedBarRegPath, writable: false);
+            return key?.GetValue(PinnedBarRegValue) is int v && v != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void SavePinnedBarPreference(bool pinned)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(DetachedBarRegPath, writable: true);
+            key?.SetValue(PinnedBarRegValue, pinned ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch { }
+    }
+
+    private void SetTitlebarPinned(bool pinned, bool persist = true)
+    {
+        if (IsFloatingPopover) return;
+        _isTitlebarPinned = pinned;
+        if (persist)
+            SavePinnedBarPreference(pinned);
+        UpdatePinBarVisuals();
+        if (!_isTitlebarDetached)
+        {
+            if (pinned)
+                HoverTitlebarPill.Visibility = Visibility.Visible;
+            else if (!HoverTitlebarPill.IsMouseOver && _openPillMenuCount == 0)
+            {
+                var pt = System.Windows.Input.Mouse.GetPosition(RootContainer);
+                bool insideTopBand = RootContainer.IsMouseOver && pt.Y >= 0 && pt.Y <= 38.0;
+                if (!insideTopBand)
+                    HoverTitlebarPill.Visibility = Visibility.Collapsed;
+            }
+        }
+        InteractiveSurface.Focus();
+    }
+
+    private void UpdatePinBarVisuals()
+    {
+        var accent = new SolidColorBrush(System.Windows.Media.Color.FromRgb(96, 165, 250));
+        var neutral = new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225));
+        PinBarBtnIcon.Stroke = _isTitlebarPinned ? accent : neutral;
+        PinBarBtnIcon.Fill = _isTitlebarPinned
+            ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(110, 96, 165, 250))
+            : System.Windows.Media.Brushes.Transparent;
+        PinBarBtn.ToolTip = _isTitlebarPinned
+            ? L10n.T("proxy.pin_bar_on_tip")
+            : L10n.T("proxy.pin_bar_off_tip");
     }
 
     private void DockToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -1747,6 +2131,8 @@ public partial class ProxyWindow : Window
         else
         {
             TeardownDetachedBar();
+            if (_isTitlebarPinned && !IsFloatingPopover)
+                HoverTitlebarPill.Visibility = Visibility.Visible;
         }
     }
 
@@ -1765,10 +2151,13 @@ public partial class ProxyWindow : Window
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _detachedCloseRemoteBtn = new WpfButton
             {
-                Padding = new Thickness(9, 3, 9, 3),
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(9, 0, 9, 0),
                 FontSize = 11,
                 Style = (Style)FindResource("DarkDangerCapsuleButtonStyle")
             };
@@ -1778,7 +2167,9 @@ public partial class ProxyWindow : Window
 
             _detachedWinKeysBtn = new WpfButton
             {
-                Padding = new Thickness(8, 3, 8, 3),
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(8, 0, 8, 0),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240)),
                 Style = (Style)FindResource("DarkCapsuleButtonStyle"),
@@ -1811,13 +2202,16 @@ public partial class ProxyWindow : Window
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
                 Width = 10,
-                Height = 11,
+                Height = 10,
                 Stretch = Stretch.Uniform
             };
             _detachedDockBtn = new WpfButton
             {
                 Content = downChevron,
-                Padding = new Thickness(6, 3, 6, 3),
+                Width = 22,
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0),
                 Margin = new Thickness(0, 0, 4, 0),
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
@@ -1825,49 +2219,85 @@ public partial class ProxyWindow : Window
             Grid.SetColumn(_detachedDockBtn, 2);
             barGrid.Children.Add(_detachedDockBtn);
 
+            _detachedFullscreenIcon = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(FullscreenEnterPathData),
+                Stroke = new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225)),
+                StrokeThickness = 1.55,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 11,
+                Height = 11,
+                Stretch = Stretch.Uniform
+            };
+            _detachedFullscreenBtn = new WpfButton
+            {
+                Content = _detachedFullscreenIcon,
+                Width = 22,
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0),
+                Margin = new Thickness(0, 0, 4, 0),
+                Style = (Style)FindResource("DarkCapsuleButtonStyle")
+            };
+            _detachedFullscreenBtn.Click += FullscreenBtn_Click;
+            Grid.SetColumn(_detachedFullscreenBtn, 3);
+            barGrid.Children.Add(_detachedFullscreenBtn);
+
             _detachedQualityBtn = new WpfButton
             {
-                Padding = new Thickness(7, 3, 7, 3),
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(8, 0, 8, 0),
                 Margin = new Thickness(0, 0, 4, 0),
                 FontSize = 11,
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
             _detachedQualityBtn.Click += QualityBtn_Click;
-            Grid.SetColumn(_detachedQualityBtn, 3);
+            Grid.SetColumn(_detachedQualityBtn, 4);
             barGrid.Children.Add(_detachedQualityBtn);
 
             _detachedHostScreenBtn = new WpfButton
             {
-                Padding = new Thickness(7, 3, 7, 3),
+                Width = 22,
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0),
                 Margin = new Thickness(0, 0, 4, 0),
                 FontSize = 11,
                 Visibility = Visibility.Collapsed,
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
             _detachedHostScreenBtn.Click += HostScreenBtn_Click;
-            Grid.SetColumn(_detachedHostScreenBtn, 4);
+            Grid.SetColumn(_detachedHostScreenBtn, 5);
             barGrid.Children.Add(_detachedHostScreenBtn);
 
             _detachedMuteBtn = new WpfButton
             {
-                Padding = new Thickness(7, 3, 7, 3),
+                Width = 22,
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0),
                 Margin = new Thickness(0, 0, 5, 0),
                 FontSize = 11,
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
             _detachedMuteBtn.Click += MuteAudioBtn_Click;
-            Grid.SetColumn(_detachedMuteBtn, 5);
+            Grid.SetColumn(_detachedMuteBtn, 6);
             barGrid.Children.Add(_detachedMuteBtn);
 
             _detachedCloseStreamBtn = new WpfButton
             {
-                Padding = new Thickness(9, 3, 9, 3),
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(9, 0, 9, 0),
                 FontSize = 11,
                 Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225)),
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
             _detachedCloseStreamBtn.Click += CloseStreamBtn_Click;
-            Grid.SetColumn(_detachedCloseStreamBtn, 6);
+            Grid.SetColumn(_detachedCloseStreamBtn, 7);
             barGrid.Children.Add(_detachedCloseStreamBtn);
 
             var pillBorder = new Border
@@ -1939,6 +2369,7 @@ public partial class ProxyWindow : Window
             _detachedTitleText.Text = Title;
         if (_detachedDockBtn != null)
             _detachedDockBtn.ToolTip = L10n.T("proxy.dock_bar_inside_tip");
+        UpdateFullscreenButtonVisuals();
         if (_detachedQualityBtn != null)
         {
             string qLabel = QualityModeShortLabel(_qualityMode);
@@ -1972,7 +2403,7 @@ public partial class ProxyWindow : Window
 
         double winW = ActualWidth > 10 ? ActualWidth : Width;
         double winH = ActualHeight > 10 ? ActualHeight : Height;
-        double barW = Math.Clamp(winW * 0.62, 396.0, 540.0);
+        double barW = Math.Clamp(winW * 0.65, 428.0, 580.0);
         const double barH = 30.0;
         const double gap = 6.0;
 
@@ -2013,6 +2444,8 @@ public partial class ProxyWindow : Window
         _detachedWinKeysBtn = null;
         _detachedTitleText = null;
         _detachedDockBtn = null;
+        _detachedFullscreenBtn = null;
+        _detachedFullscreenIcon = null;
         _detachedQualityBtn = null;
         _detachedHostScreenBtn = null;
         _detachedMuteBtn = null;

@@ -24,6 +24,7 @@
     <Grid x:Name="RootContainer"
           Background="#0C0E14"
           ClipToBounds="True"
+          PreviewMouseMove="OnRootPreviewMouseMove"
           MouseLeave="OnRootMouseLeave">
 
         <Grid x:Name="InteractiveSurface"
@@ -76,8 +77,8 @@
                 HorizontalAlignment="Center"
                 Margin="0,7,0,0"
                 Height="30"
-                MinWidth="396"
-                MaxWidth="540"
+                MinWidth="456"
+                MaxWidth="616"
                 CornerRadius="15"
                 Background="#D818181B"
                 BorderBrush="#38FFFFFF"
@@ -96,6 +97,8 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <Button x:Name="CloseRemoteBtn"
@@ -103,7 +106,9 @@
                         Content="{DynamicResource L_proxy_close_remote}"
                         Click="CloseRemoteBtn_Click"
                         ToolTip="{DynamicResource L_proxy_close_remote_tip}"
-                        Padding="9,3"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="9,0"
                         FontSize="11"
                         Style="{StaticResource DarkDangerCapsuleButtonStyle}" />
 
@@ -111,7 +116,9 @@
                         Grid.Column="0"
                         Click="WinKeysBtn_Click"
                         ToolTip="{DynamicResource L_proxy_win_keys_tip}"
-                        Padding="8,3"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="8,0"
                         FontSize="11"
                         Foreground="#E2E8F0"
                         Visibility="Collapsed"
@@ -135,11 +142,36 @@
                            TextTrimming="CharacterEllipsis"
                            IsHitTestVisible="False" />
 
-                <Button x:Name="DockToggleBtn"
+                <Button x:Name="PinBarBtn"
                         Grid.Column="2"
+                        Click="PinBarBtn_Click"
+                        ToolTip="{DynamicResource L_proxy_pin_bar_off_tip}"
+                        Width="22"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="0"
+                        Margin="0,0,4,0"
+                        Style="{StaticResource DarkCapsuleButtonStyle}">
+                    <Path x:Name="PinBarBtnIcon"
+                          Data="M 3.5,1 L 7.5,1 L 7,4.5 L 9.5,6.5 L 1.5,6.5 L 4,4.5 Z M 5.5,6.5 L 5.5,10.5"
+                          Stroke="#CBD5E1"
+                          StrokeThickness="1.35"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Width="11"
+                          Height="11"
+                          Stretch="Uniform" />
+                </Button>
+
+                <Button x:Name="DockToggleBtn"
+                        Grid.Column="3"
                         Click="DockToggleBtn_Click"
                         ToolTip="{DynamicResource L_proxy_dock_bar_above_tip}"
-                        Padding="6,3"
+                        Width="22"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="0"
                         Margin="0,0,4,0"
                         Style="{StaticResource DarkCapsuleButtonStyle}">
                     <Path Data="M 1,6.5 L 5,2.5 L 9,6.5 M 1,10.5 L 5,6.5 L 9,10.5"
@@ -149,24 +181,51 @@
                           StrokeEndLineCap="Round"
                           StrokeLineJoin="Round"
                           Width="10"
+                          Height="10"
+                          Stretch="Uniform" />
+                </Button>
+
+                <Button x:Name="FullscreenBtn"
+                        Grid.Column="4"
+                        Click="FullscreenBtn_Click"
+                        ToolTip="{DynamicResource L_proxy_fullscreen_enter_tip}"
+                        Width="22"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="0"
+                        Margin="0,0,4,0"
+                        Style="{StaticResource DarkCapsuleButtonStyle}">
+                    <Path x:Name="FullscreenBtnIcon"
+                          Data="M 1,4 L 1,1 L 4,1 M 7,1 L 10,1 L 10,4 M 10,7 L 10,10 L 7,10 M 4,10 L 1,10 L 1,7"
+                          Stroke="#CBD5E1"
+                          StrokeThickness="1.55"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Width="11"
                           Height="11"
                           Stretch="Uniform" />
                 </Button>
 
                 <Button x:Name="QualityBtn"
-                        Grid.Column="3"
+                        Grid.Column="5"
                         Click="QualityBtn_Click"
-                        Padding="7,3"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="8,0"
                         Margin="0,0,4,0"
                         FontSize="11"
                         Foreground="#E2E8F0"
                         Style="{StaticResource DarkCapsuleButtonStyle}" />
 
                 <Button x:Name="HostScreenBtn"
-                        Grid.Column="4"
+                        Grid.Column="6"
                         Content="📱"
                         Click="HostScreenBtn_Click"
-                        Padding="7,3"
+                        Width="22"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="0"
                         Margin="0,0,4,0"
                         FontSize="11"
                         Foreground="#CBD5E1"
@@ -174,22 +233,27 @@
                         Style="{StaticResource DarkCapsuleButtonStyle}" />
 
                 <Button x:Name="MuteAudioBtn"
-                        Grid.Column="5"
+                        Grid.Column="7"
                         Content="🔊"
                         Click="MuteAudioBtn_Click"
                         ToolTip="{DynamicResource L_proxy_audio_on_tip}"
-                        Padding="7,3"
+                        Width="22"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="0"
                         Margin="0,0,5,0"
                         FontSize="11"
                         Foreground="#4ADE80"
                         Style="{StaticResource DarkCapsuleButtonStyle}" />
 
                 <Button x:Name="CloseStreamBtn"
-                        Grid.Column="6"
+                        Grid.Column="8"
                         Content="{DynamicResource L_proxy_close_stream}"
                         Click="CloseStreamBtn_Click"
                         ToolTip="{DynamicResource L_proxy_close_stream_tip}"
-                        Padding="9,3"
+                        Height="22"
+                        VerticalAlignment="Center"
+                        Padding="9,0"
                         FontSize="11"
                         Foreground="#CBD5E1"
                         Style="{StaticResource DarkCapsuleButtonStyle}" />

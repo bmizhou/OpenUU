@@ -545,7 +545,7 @@ public sealed class AppUpdater : ObservableBase
 
                     var info = new ReleaseUpdateInfo
                     {
-                        HasUpdate = newer && asset != null,
+                        HasUpdate = newer,
                         IsPrerelease = isPre,
                         CurrentVersion = curVer,
                         LatestVersion = latestClean,
@@ -648,9 +648,11 @@ public sealed class AppUpdater : ObservableBase
 
     public void OpenReleaseInBrowser()
     {
-        string target = !string.IsNullOrWhiteSpace(ReleaseInfo?.DownloadUrl)
-            ? ReleaseInfo!.DownloadUrl
-            : (ReleaseInfo?.HtmlUrl ?? GithubReleasesPage);
+        // Custom WGC build: open the upstream GitHub Release page (notes/commits) rather than
+        // directly downloading an official binary installer that would overwrite local WGC changes.
+        string target = !string.IsNullOrWhiteSpace(ReleaseInfo?.HtmlUrl)
+            ? ReleaseInfo!.HtmlUrl
+            : GithubReleasesPage;
         try
         {
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
@@ -750,7 +752,27 @@ public sealed class AppUpdater : ObservableBase
         return ordered;
     }
 
-    public async Task PerformOneClickUpdateAsync()
+    public Task PerformOneClickUpdateAsync()
+    {
+        // Custom WGC Windows build: in-app binary download/overwrite is intentionally disabled so
+        // official releases (which still use DXGI DuplicateOutput) cannot replace this build.
+        IsInstalling = false;
+        InstallStatusText = "";
+        DownloadProgressPct = 0;
+        MirrorTest = MirrorSpeedTestState.Empty;
+        InstallErrorText = L10n.T("upd.custom_build.notice");
+        OnLog?.Invoke(L10n.T("upd.log.blocked_custom"));
+        return Task.CompletedTask;
+    }
+
+    private Task _DisabledLegacyPerformOneClickUpdateUnusedAsync()
+    {
+        return Task.CompletedTask;
+    }
+}
+
+#if false
+    public async Task PerformOneClickUpdateAsync_Disabled()
     {
         var info = ReleaseInfo;
         if (info == null || IsInstalling) return;
@@ -976,4 +998,4 @@ public sealed class AppUpdater : ObservableBase
             try { Directory.Delete(workDir, recursive: true); } catch { }
         }
     }
-}
+#endif

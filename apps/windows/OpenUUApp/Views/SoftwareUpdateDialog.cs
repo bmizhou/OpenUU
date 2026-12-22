@@ -28,6 +28,8 @@ public sealed class SoftwareUpdateDialog : Window
     private readonly System.Windows.Controls.ProgressBar _progressBar;
     private readonly Border _errorCard;
     private readonly TextBlock _errorLabel;
+    private readonly Border _customBuildCard;
+    private readonly TextBlock _customBuildLabel;
     private readonly System.Windows.Controls.Button _skipBtn;
     private readonly System.Windows.Controls.Button _browserBtn;
     private readonly System.Windows.Controls.Button _primaryActionBtn;
@@ -271,6 +273,25 @@ public sealed class SoftwareUpdateDialog : Window
         };
         _errorCard.Child = _errorLabel;
 
+        _customBuildCard = new Border
+        {
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 251, 235)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 211, 77)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 8),
+            Visibility = Visibility.Visible
+        };
+        _customBuildLabel = new TextBlock
+        {
+            Text = L10n.T("upd.custom_build.notice"),
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(146, 64, 14)),
+            TextWrapping = TextWrapping.Wrap
+        };
+        _customBuildCard.Child = _customBuildLabel;
+
         // Mirror speed test strip: headline + latency badge, then one chip per mirror.
         _mirrorCard = new Border
         {
@@ -342,6 +363,7 @@ public sealed class SoftwareUpdateDialog : Window
         mirrorStack.Children.Add(_mirrorChips);
         _mirrorCard.Child = mirrorStack;
 
+        statusHost.Children.Add(_customBuildCard);
         statusHost.Children.Add(_mirrorCard);
         statusHost.Children.Add(_progressCard);
         statusHost.Children.Add(_errorCard);
@@ -414,10 +436,7 @@ public sealed class SoftwareUpdateDialog : Window
         };
         _primaryActionBtn.Click += async (_, _) =>
         {
-            if (_updater.HasAvailableUpdate)
-                await _updater.PerformOneClickUpdateAsync();
-            else
-                await _updater.CheckForUpdatesAsync(manual: true);
+            await _updater.CheckForUpdatesAsync(manual: true);
         };
 
         rightBtns.Children.Add(_closeBtn);
@@ -459,9 +478,10 @@ public sealed class SoftwareUpdateDialog : Window
             Title = L10n.T("upd.dlg.title");
             _topCloseBtn.ToolTip = L10n.T("btn.close");
             _subLabel.Text = L10n.T("upd.dlg.notes_title");
+            _customBuildLabel.Text = L10n.T("upd.custom_build.notice");
             _cancelDlBtn.Content = L10n.T("upd.dlg.cancel_dl");
             _skipBtn.Content = L10n.T("upd.dlg.skip");
-            _browserBtn.Content = L10n.T("upd.dlg.browser");
+            _browserBtn.Content = L10n.T("upd.dlg.view_upstream");
             _renderedMirrorState = null;
             SyncUi();
         });
@@ -503,28 +523,33 @@ public sealed class SoftwareUpdateDialog : Window
             _notesViewer.Document = BuildMarkdownDocument(rawMd);
         }
 
-        _progressCard.Visibility = _updater.IsInstalling ? Visibility.Visible : Visibility.Collapsed;
+        _customBuildCard.Visibility = Visibility.Visible;
+        _customBuildLabel.Text = L10n.T("upd.custom_build.notice");
+
+        _progressCard.Visibility = Visibility.Collapsed;
         _progressLabel.Text = _updater.InstallStatusText;
         _progressBar.Value = _updater.DownloadProgressPct;
         SyncMirrorStrip();
 
-        bool hasErr = !string.IsNullOrEmpty(_updater.InstallErrorText);
+        bool hasErr = !string.IsNullOrEmpty(_updater.InstallErrorText) &&
+                      !string.Equals(_updater.InstallErrorText, L10n.T("upd.custom_build.notice"), StringComparison.Ordinal);
         _errorCard.Visibility = hasErr ? Visibility.Visible : Visibility.Collapsed;
         _errorLabel.Text = _updater.InstallErrorText;
 
         _skipBtn.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
-        _browserBtn.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
+        // Hide direct download button in custom WGC build; users can open GitHub Releases from the left button.
+        _browserBtn.Visibility = Visibility.Collapsed;
         _closeBtn.Content = hasUpdate ? L10n.T("btn.later") : L10n.T("btn.close");
 
-        bool busy = _updater.IsInstalling || _updater.IsChecking;
+        bool busy = _updater.IsChecking;
         _skipBtn.IsEnabled = !busy;
-        _browserBtn.IsEnabled = !busy;
-        _closeBtn.IsEnabled = !_updater.IsInstalling;
-        _topCloseBtn.IsEnabled = !_updater.IsInstalling;
+        _browserBtn.IsEnabled = false;
+        _closeBtn.IsEnabled = true;
+        _topCloseBtn.IsEnabled = true;
         _primaryActionBtn.IsEnabled = !busy;
-        _primaryActionBtn.Content = hasUpdate
-            ? (_updater.IsInstalling ? L10n.T("upd.dlg.installing") : L10n.T("upd.dlg.one_click"))
-            : (_updater.IsChecking ? L10n.T("upd.btn.checking") : L10n.T("upd.dlg.recheck"));
+        _primaryActionBtn.Content = _updater.IsChecking
+            ? L10n.T("upd.btn.checking")
+            : L10n.T("upd.dlg.recheck");
     }
 
     private static SolidColorBrush Frozen(byte r, byte g, byte b, byte a = 255)

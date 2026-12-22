@@ -11,6 +11,7 @@ public static class Win32Interop
     internal const int DWMWA_CLOAKED = 14;
     internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    internal const int DWMWCP_DONOTROUND = 1;
     internal const int DWMWCP_ROUND = 2;
 
     internal const int GWL_STYLE = -16;
@@ -42,6 +43,7 @@ public static class Win32Interop
     internal const uint SWP_NOSIZE = 0x0001;
     internal const uint SWP_NOZORDER = 0x0004;
     internal const uint SWP_NOACTIVATE = 0x0010;
+    internal const uint SWP_SHOWWINDOW = 0x0040;
     internal const uint SWP_FRAMECHANGED = 0x0020;
     internal const uint SWP_ASYNCWINDOWPOS = 0x4000;
 
